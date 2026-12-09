@@ -1,0 +1,94 @@
+name: CI
+
+# The same gate as lefthook.yml, repo-wide, plus every commit message on the
+# branch. Hooks can be skipped (--no-verify, LEFTHOOK=0, web edits, agents, a
+# clone that never ran install); this can't, once its check is required in
+# branch protection. `npm run ci` runs the same steps locally.
+
+on:
+  pull_request:
+    # `edited` re-runs the PR-title check when the title is fixed, without an
+    # empty commit to poke it.
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  # Re-run by hand, e.g. after adding a secret CI needs.
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    # This name is the status-check context branch protection requires.
+    # Renaming it silently un-protects the branch: change the rule in the
+    # same PR.
+    name: Checks
+    runs-on: ubuntu-latest
+    # The default is 6 hours. An install that stalls should cost 15 minutes.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Required: the commit-message check walks the branch's history
+          # (origin/main..HEAD). In a shallow checkout that range doesn't
+          # resolve, and check:commits fails on purpose rather than pass.
+          fetch-depth: 0
+
+      # pnpm: add pnpm/action-setup before this, cache: pnpm, and
+      # `pnpm install --frozen-lockfile`. Bun: oven-sh/setup-bun and
+      # `bun install --frozen-lockfile`.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+
+      # Every value from the event goes through env, never `${{ }}` inside
+      # run: a PR title is text anyone opening a PR can type, and expanding it
+      # inline pastes it into the shell before bash sees a quote.
+      - name: Commit messages are conventional
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            range="origin/$BASE_REF..HEAD"
+          elif [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            range="$BEFORE..HEAD"
+          else
+            # First push, a new branch or rewritten history: check it all.
+            range="HEAD"
+          fi
+          npm run --silent check:commits -- "$range"
+
+      # Under squash merge the PR title becomes the commit on main, and no
+      # local hook ever sees it.
+      - name: PR title is conventional
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash scripts/hooks/check-commit-msg.sh --text "$PR_TITLE"
+
+      - name: No secrets in tracked files
+        run: npm run --silent check:secrets
+
+      - name: Lint and format
+        run: npm run --silent lint
+        # ESLint/Prettier: npx prettier --check . && npx eslint --max-warnings=0 .
+
+      - name: Type check
+        run: npm run --silent typecheck
+
+      - name: Unit tests with coverage
+        run: npm run --silent test:coverage
+
+      # Lint, types and tests all pass happily on a tree that can't be
+      # built. This is the only step that proves it still builds.
+      - name: Build
+        run: npm run --silent build

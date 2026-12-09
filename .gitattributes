@@ -1,0 +1,2 @@
+# Hook scripts run under bash: a CRLF checkout on Windows breaks them.
+* text=auto eol=lf

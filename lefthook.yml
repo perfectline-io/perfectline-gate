@@ -1,0 +1,59 @@
+# Pre-commit gate. Everything here must pass before a commit lands; CI
+# (.github/workflows/ci.yml, or `npm run ci` locally) re-runs the same checks
+# repo-wide, so skipping a job only moves the failure later.
+#
+# Skip named jobs:   LEFTHOOK_EXCLUDE=test,typecheck git commit ...
+# Skip everything:   LEFTHOOK=0 git commit ...   (CI still runs everything)
+#
+# Commands use `npx` / `npm run`. For other package managers swap in
+# `bunx` / `bun run`, `pnpm exec` / `pnpm run`, or `yarn` / `yarn run`.
+
+min_version: 2.0.0
+
+pre-commit:
+  jobs:
+    # Cheapest first, and serial: the formatter rewrites files, so it must
+    # finish before anything else reads them.
+    - name: secrets
+      run: bash scripts/hooks/check-secrets.sh {staged_files}
+
+    # No glob: Biome picks the staged files it handles (TS, JS, JSON, CSS,
+    # Markdown, YAML, ...) and skips the rest, so the hook checks exactly
+    # what CI's `biome ci .` checks.
+    - name: format-and-lint
+      run: npx biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    # ESLint + Prettier repos: replace the job above with these two.
+    # - name: format
+    #   glob: '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json,css,md,yml,yaml}'
+    #   run: npx prettier --write --ignore-unknown {staged_files}
+    #   stage_fixed: true
+    # - name: lint
+    #   glob: '*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'
+    #   run: npx eslint --max-warnings=0 --fix {staged_files}
+    #   stage_fixed: true
+
+    # The checks only read, so they run in parallel. They see the whole
+    # project, not just the staged files: touch one file and everything that
+    # imports it must still typecheck and pass.
+    - group:
+        parallel: true
+        jobs:
+          # tsconfig and package.json changes can break the build too.
+          - name: typecheck
+            glob: "*.{ts,tsx,mts,cts,json,jsonc}"
+            run: npm run --silent typecheck
+
+          - name: test
+            glob: "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}"
+            run: npm run --silent test:coverage
+
+          # Warns, never blocks.
+          - name: file-size
+            glob: "*.{ts,tsx,mts,cts}"
+            run: bash scripts/hooks/check-file-size.sh {staged_files}
+
+commit-msg:
+  jobs:
+    - name: conventional-commit
+      run: bash scripts/hooks/check-commit-msg.sh {1}

@@ -13,6 +13,7 @@
 #   5. `npm run ci` passes on the clean history, and fails on a bad message,
 #      a secret and a type error committed with --no-verify; the commit check
 #      fails on a range that doesn't exist
+#   6. the gate guard finds a weakened test that every other check accepts
 #
 # Exits 0 only if every step went the way it should. The temp folder is
 # removed on exit, pass or fail. Set TMPDIR to put it somewhere else (the copy
@@ -206,7 +207,7 @@ export function clamp(value: number, min: number, max: number): number {
 }
 EOF
 git add src/untested.ts
-expect_blocked "coverage under the floor is blocked" "does not meet global threshold" "feat: add clamp"
+expect_blocked "coverage under the floor is blocked" 'does not meet "src/**" threshold' "feat: add clamp"
 
 echo ""
 echo "Formatting is fixed, not just reported"
@@ -258,6 +259,30 @@ printf "export const n: number = 'not a number';\n" >src/broken.ts
 git add src/broken.ts
 git commit -q --no-verify -m "feat: add n"
 expect_ci_fails "--no-verify type error fails npm run ci" "error TS2322"
+
+echo ""
+echo "The gate guard finds what the other checks accept"
+if run npm run guard -- HEAD~1 HEAD; then
+  pass "an honest commit passes the guard"
+else
+  fail "an honest commit was stopped by the guard"
+fi
+
+sed -i.bak "s/toBe('hello-world')/toBeDefined()/" src/slugify.test.ts
+rm -f src/slugify.test.ts.bak
+git add src/slugify.test.ts
+if run git commit -m "test: simplify an assertion"; then
+  pass "a weakened test gets past the hooks"
+  if run npm run guard -- HEAD~1 HEAD; then
+    fail "the guard accepted a weakened test"
+  elif ! grep -qF -- "test-weaker" <<<"$out"; then
+    fail "the guard failed, but not over the weakened test"
+  else
+    pass "the guard stops it"
+  fi
+else
+  fail "a weakened test was already blocked by the hooks"
+fi
 
 echo ""
 if [ "$failed" -eq 0 ]; then

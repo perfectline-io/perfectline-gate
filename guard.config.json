@@ -1,0 +1,13 @@
+{
+  "protected": [
+    "lefthook.yml",
+    "scripts/hooks/**",
+    "**/eslint.config.*",
+    "**/.eslintrc*",
+    "**/.eslintignore",
+    "**/playwright.config.*",
+    "**/vitest.workspace.*"
+  ],
+  "tests": ["src/**/*.test.ts", "guard/**/*.test.ts"],
+  "agents": []
+}

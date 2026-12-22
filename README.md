@@ -12,12 +12,14 @@ Then a **CI job** re-runs all of it on the whole repo, plus every commit message
 title. Hooks are easy to skip (`--no-verify`, `LEFTHOOK=0`, a web edit, a clone that never ran install).
 CI is the part that makes it strict, once its check is required on your main branch.
 
+Finally, a **gate guard** reads each pull request from outside and stops it when it makes these checks demand less: a test deleted or skipped, an assertion dropped, a coverage floor lowered, a rule switched off, the CI file edited. That is how a coding agent, told to make the checks pass, can turn them green without fixing anything. A person can still allow it, one commit at a time. See [The gate guard](#the-gate-guard).
+
 It's a working template, not a description of one: `npm run prove` copies this repo to a temp folder,
 installs it, and shows each bad commit blocked and a good one accepted.
 
 ## Quick start
 
-Requires Node 22 or newer (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
+Requires Node 22.18 or newer (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
 Windows, use Git Bash or WSL.
 
 ```bash
@@ -50,6 +52,7 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | `npm run ci` on the good history                                         | passes                                        |
 | `npm run check:commits -- nosuch..HEAD`                                  | fails (a range git can't resolve)             |
 | a bad message, a secret, a type error, each committed with `--no-verify` | `npm run ci` fails on each                    |
+| a test's exact assertion replaced by `toBeDefined()`                     | the hooks accept it, `npm run guard` doesn't  |
 
 Each blocked step also checks that the _right_ gate blocked it, by looking for that gate's message. The
 script prints PASS/FAIL per step, exits 0 only if every step went as expected, and removes its temp
@@ -141,6 +144,36 @@ Rulesets (or Branches → Branch protection) for `main`, require status checks t
 That name is the job's `name:`; renaming the job later silently un-protects the branch, so change the
 rule in the same PR.
 
+## The gate guard
+
+CI runs the workflow file of the pull request itself, so a pull request can edit its own judge. The guard, `.github/workflows/gate-guard.yml`, runs from your default branch instead. It compares the files before and after as text; it never checks out, installs or runs anything from the pull request. It has no dependencies, and no AI model is involved.
+
+| Found               | Examples                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `test-removed`      | a test is deleted, commented out, or moved to where the runner doesn't look                                                 |
+| `test-weaker`       | fewer assertions, `toBeDefined()` in place of an exact value, fewer rows in a table, an early `return`, a swallowed failure |
+| `test-skipped`      | `skip`, `only`, `todo`, `fails` or a retry on a test that ran before                                                        |
+| `suppression-added` | `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `eslint-disable`, `v8 ignore`                                             |
+| `threshold-lowered` | a coverage floor goes down (going up is fine)                                                                               |
+| `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked                                                |
+| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes. The guard can't judge these, so a person has to         |
+
+**Switch it on.** Merge the workflow to your default branch first, because that is where it runs from. Then require the status `Gate guard` next to `Checks` in your branch rules.
+
+**Allow a change.** Somebody with write access comments `/allow` and the commit, for example `/allow 1a2b3c4d5e6f`; the failed status shows the exact line. It counts for that commit only, so a new push asks again. Edited comments don't count.
+
+**See it before you push:** `npm run guard`, or `npm run guard -- main my-branch`.
+
+**Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
+
+### What it can't do
+
+- **It can't tell a person from an agent that uses the person's account.** Give your agent its own GitHub account or app, with no admin rights, and list it in `agents`.
+- **It stops an agent that takes a shortcut, not one that forges.** Any workflow in your repo can ask for a token that sets statuses, `Gate guard` included. Review changes to workflows, and keep the default workflow token read-only.
+- **It doesn't understand what a test means.** It misses an expected value that is now computed by the code under test, a mock of the very thing being tested, assertions in a callback that never runs, and `any` smuggled in through another type. It doesn't look at snapshots either. Those need a reviewer.
+- **It asks about honest changes too:** removing a feature together with its tests, or improving a hook. That takes one comment.
+- It reads tests written with Vitest, Jest, `bun:test` or Playwright. It doesn't support GitHub's merge queue yet.
+
 ## Escape hatches
 
 For a false positive, skip the one job rather than the whole hook:
@@ -167,7 +200,7 @@ CI still runs everything, so a skipped job only moves the failure to the PR.
 
 ## Adapting it to an existing repo
 
-Copy `lefthook.yml`, `scripts/hooks/`, `.github/workflows/ci.yml` and the `package.json` scripts, then
+Copy `lefthook.yml`, `scripts/hooks/`, `guard/`, `guard.config.json`, both files in `.github/workflows/` and the `package.json` scripts, then
 adapt as below. Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
 with `--no-verify` until people forget it exists.**
 
@@ -243,6 +276,9 @@ which checks the changed packages and everything that depends on them.
 
 ```
 .github/workflows/ci.yml        CI: the same checks, repo-wide, plus commit history and PR title
+.github/workflows/gate-guard.yml    judges pull requests from the default branch
+guard/                          what the guard looks for, with its tests
+guard.config.json               which files it protects, and whose approval counts
 lefthook.yml                    the hooks
 scripts/hooks/check-secrets.sh  secrets scan (staged blobs; CI passes it every tracked file)
 scripts/hooks/check-commit-msg.sh   one commit message, or --text for a PR title

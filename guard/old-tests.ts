@@ -21,6 +21,14 @@ export function oldTests(files: ChangedFile[], globs: string[]): OldFile[] {
   });
 }
 
+/** The tests to run: those put back, and those whose snapshot is. */
+export function testsToRun(files: OldFile[]): string[] {
+  const paths = files.map(({ path }) =>
+    path.replace(/(?:^|(?<=\/))__snapshots__\/([^/]+)\.snap$/, '$1'),
+  );
+  return [...new Set(paths)];
+}
+
 /** What `vitest run --reporter=json` writes, as far as it is needed here. */
 export interface RunnerReport {
   testResults: {

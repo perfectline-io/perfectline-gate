@@ -20,7 +20,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { changedFiles, gitIn } from './git.ts';
-import { describeOldTests, type OldFile, oldTests, readReport } from './old-tests.ts';
+import { describeOldTests, type OldFile, oldTests, readReport, testsToRun } from './old-tests.ts';
 import { parseSettings } from './settings.ts';
 
 const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
@@ -66,7 +66,7 @@ function main(args: string[]): void {
   const [base = 'origin/main', head = 'HEAD'] = args.filter((arg) => arg !== '--strict');
   const { tests: globs } = parseSettings(readFileSync(join(root, 'guard.config.json'), 'utf8'));
   const files = oldTests(changedFiles(git, base, head), globs);
-  const tests = files.map(({ path }) => path).filter((path) => !path.endsWith('.snap'));
+  const tests = testsToRun(files);
   if (tests.length === 0) {
     report('No existing test was changed.', false);
     return;

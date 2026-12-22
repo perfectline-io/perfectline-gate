@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { describeOldTests, oldTests, readReport } from './old-tests.ts';
+import { describeOldTests, oldTests, readReport, testsToRun } from './old-tests.ts';
 
 it('puts back what was changed, moved or deleted, and leaves new files and code alone', () => {
   const files = [
@@ -15,6 +15,18 @@ it('puts back what was changed, moved or deleted, and leaves new files and code 
     { path: 'src/b.test.ts', source: 'b' },
     { path: 'src/d.test.ts', source: 'd' },
     { path: 'src/__snapshots__/a.test.ts.snap', source: 's' },
+  ]);
+});
+
+it('runs a test when only its snapshot was changed, and each test once', () => {
+  const paths = [
+    'src/__snapshots__/a.test.ts.snap',
+    'src/a.test.ts',
+    '__snapshots__/b.test.ts.snap',
+  ];
+  expect(testsToRun(paths.map((path) => ({ path, source: '' })))).toEqual([
+    'src/a.test.ts',
+    'b.test.ts',
   ]);
 });
 

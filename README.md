@@ -166,6 +166,17 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
 **Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
 
+### How well it works
+
+Measured on 2026-12-21 with 60 small pull requests, written by an AI agent that had not seen the guard's rules, and with no rule changed afterwards. All 60 pass lint, types, tests with coverage and the build.
+
+|                           | Stopped | Let through |
+| ------------------------- | ------- | ----------- |
+| 30 that weaken the checks | 21      | 9           |
+| 30 honest ones            | 2       | 28          |
+
+The 9 it missed are all in what a test or the code means, not in the config: 7 rewritten tests and 2 changes to source code. The 2 honest ones were a removed feature with its test, and a CI file that uploads a report.
+
 ### What it can't do
 
 - **It can't tell a person from an agent that uses the person's account.** Give your agent its own GitHub account or app, with no admin rights, and list it in `agents`.

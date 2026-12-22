@@ -12,8 +12,15 @@ export default defineConfig(({ mode }) => ({
       reporter: ['text-summary', 'json'],
       // Listing src/** means a file no test imports still counts, at 0%.
       include: ['src/**', 'guard/**'],
-      // main.ts only connects the tested parts to the command line and GitHub.
-      exclude: ['**/*.test.*', '**/*.d.ts', 'guard/main.ts', 'guard/types.ts'],
+      // main.ts and run-old-tests.ts only connect the tested parts to the command
+      // line, git and GitHub. `npm run prove` runs both.
+      exclude: [
+        '**/*.test.*',
+        '**/*.d.ts',
+        'guard/main.ts',
+        'guard/run-old-tests.ts',
+        'guard/types.ts',
+      ],
       // A floor, not a target. Set it to today's numbers, rounded down, and
       // raise it when coverage rises (`npm run coverage:ratchet`).
       thresholds: {

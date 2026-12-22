@@ -18,6 +18,7 @@
     "test:coverage": "vitest run --coverage",
     "coverage:ratchet": "vitest run --coverage --mode ratchet",
     "guard": "node guard/main.ts",
+    "old-tests": "node guard/run-old-tests.ts",
     "check:secrets": "git ls-files -z | xargs -0 bash scripts/hooks/check-secrets.sh",
     "check:commits": "bash scripts/hooks/check-commits.sh",
     "ci": "npm run check:secrets && npm run check:commits && npm run lint && npm run typecheck && npm run test:coverage && npm run build",

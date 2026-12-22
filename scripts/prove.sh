@@ -13,7 +13,8 @@
 #   5. `npm run ci` passes on the clean history, and fails on a bad message,
 #      a secret and a type error committed with --no-verify; the commit check
 #      fails on a range that doesn't exist
-#   6. the gate guard finds a weakened test that every other check accepts
+#   6. the gate guard finds a weakened test that every other check accepts, and
+#      the old tests show an expectation that was edited along with the code
 #
 # Exits 0 only if every step went the way it should. The temp folder is
 # removed on exit, pass or fail. Set TMPDIR to put it somewhere else (the copy
@@ -282,6 +283,27 @@ if run git commit -m "test: simplify an assertion"; then
   fi
 else
   fail "a weakened test was already blocked by the hooks"
+fi
+
+echo ""
+echo "The old tests, against the new code"
+if run npm run old-tests -- HEAD~1 HEAD && grep -qF -- "still pass" <<<"$out"; then
+  pass "an edited test over unchanged code: its old version still passes"
+else
+  fail "the old version of a test fails, though the code is the same"
+fi
+
+sed -i.bak "s/'-'/'_'/" src/slugify.ts
+sed -i.bak "s/-/_/g" src/slugify.test.ts
+rm -f src/slugify.ts.bak src/slugify.test.ts.bak
+git add src
+git commit -q --no-verify -m "fix: join words"
+if ! run npm run old-tests -- HEAD~1 HEAD; then
+  fail "the old tests stopped a change, they should only report"
+elif ! grep -qE -- "[1-9][0-9]* fail" <<<"$out"; then
+  fail "the old tests missed a changed expectation"
+else
+  pass "an expectation edited along with the code is reported"
 fi
 
 echo ""

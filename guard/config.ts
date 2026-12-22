@@ -254,22 +254,6 @@ function compareConfig(file: ChangedFile): Finding[] {
   return [];
 }
 
-const SUPPRESSION =
-  /@ts-(?:ignore|expect-error|nocheck)|biome-ignore|eslint-disable|(?:v8|c8|istanbul) ignore/g;
-
-export function compareSuppressions(files: ChangedFile[]): Finding[] {
-  const amount = (source: string | null) =>
-    source === null ? 0 : (mask(source).comments.match(SUPPRESSION)?.length ?? 0);
-  return files
-    .filter((file) => /\.[cm]?[jt]sx?$/.test(file.path))
-    .filter((file) => amount(file.after) > amount(file.before))
-    .map((file) => ({
-      rule: 'suppression-added',
-      path: file.path,
-      message: 'A comment tells the linter, the compiler or the coverage to look away.',
-    }));
-}
-
 export function compareConfigs(files: ChangedFile[], config: GuardConfig): Finding[] {
   // A renamed file is one that went and one that came, so its old place counts too.
   const places = files.flatMap((file) =>

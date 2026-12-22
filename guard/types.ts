@@ -13,6 +13,7 @@ export interface Finding {
     | 'test-weaker'
     | 'test-skipped'
     | 'suppression-added'
+    | 'test-only-path'
     | 'threshold-lowered'
     | 'rule-weakened'
     | 'gate-changed';

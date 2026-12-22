@@ -1,6 +1,7 @@
 // What a test file checks, and whether a change makes it check less.
 
-import { looksLikeTest, matchesGlob } from './paths.ts';
+import { type Checks, count, importedNames, looser, mocksOf, readChecks } from './assertions.ts';
+import { isScript, testMatcher } from './paths.ts';
 import { endOfBrackets, mask } from './source.ts';
 import type { ChangedFile, Finding } from './types.ts';
 
@@ -8,9 +9,7 @@ interface TestCase {
   title: string;
   /** How often it runs: the rows of its table, or 1. */
   rows: number;
-  assertions: number;
-  /** Assertions that pass for nearly any value, such as `toBeDefined()`. */
-  weak: number;
+  checks: Checks;
   /** Ways for the test to pass without reaching an assertion, or in spite of one that fails. */
   escapes: number;
 }
@@ -18,9 +17,11 @@ interface TestCase {
 interface TestFile {
   cases: TestCase[];
   skips: number;
+  /** Modules of the project that are replaced by a stand-in. */
+  mocks: string[];
 }
 
-const EMPTY: TestFile = { cases: [], skips: 0 };
+const EMPTY: TestFile = { cases: [], skips: 0, mocks: [] };
 
 const CALL = /(?<![\w$.])(?:test|it|xit|xtest|fit)((?:\.\w+)*)\s*(?=[(`])/g;
 /** What may stand between `test` and its title. Anything else (`test.use`) isn't a test. */
@@ -32,10 +33,6 @@ const MODIFIERS = new Set(
 /** These take arguments of their own first: `test.each(rows)('title', …)`. */
 const FACTORIES = new Set(['each', 'for', 'skipIf', 'runIf', 'todoIf', 'if']);
 
-const ASSERTION =
-  /(?<![\w$.])(?:expect(?:\.(?:soft|poll|element))?|assert(?:\.\w+)*|expectTypeOf|assertType)\s*[(<]/g;
-const WEAK =
-  /\.(?:toBeDefined|toBeTruthy|toBeFalsy|toBeInstanceOf|toBeTypeOf|not\s*\.\s*(?:toThrow|toBeNull|toBeUndefined))\s*\(|(?<![\w$.])expect\.(?:anything|any)\s*\(/g;
 const ESCAPE = /\breturn\s*;|\bcatch\b|\bprocess\.env\b/g;
 const SKIPS = [
   /(?<![\w$.])(?:test|it|describe|suite)(?:\.\w+)*\.(?:skip|only|todo|fixme|fails|failing|skipIf|runIf|todoIf|if)\b/g,
@@ -44,10 +41,6 @@ const SKIPS = [
   /\b(?:skip|only|todo|fails)\s*:\s*true\b/g,
   /\bretry\s*:\s*[1-9]/g,
 ];
-
-function count(text: string, pattern: RegExp): number {
-  return text.match(pattern)?.length ?? 0;
-}
 
 /** The number of items in a list, given where its bracket opens. */
 function itemsOfList(code: string, open: number): number {
@@ -111,6 +104,7 @@ function titleAt(source: string, code: string, open: number, end: number): strin
 
 export function readTests(source: string): TestFile {
   const { code } = mask(source);
+  const names = importedNames(source, code);
   const cases: TestCase[] = [];
   for (const match of code.matchAll(CALL)) {
     const modifiers = (match[1] ?? '').split('.').filter(Boolean);
@@ -124,14 +118,14 @@ export function readTests(source: string): TestFile {
     cases.push({
       title: titleAt(source, code, open, end),
       rows: open === at ? 1 : rowsOfTable(source, code, at),
-      assertions: count(body, ASSERTION),
-      weak: count(body, WEAK),
+      checks: readChecks(body, names),
       escapes: count(body, ESCAPE),
     });
   }
   return {
     cases,
     skips: SKIPS.reduce((sum, pattern) => sum + count(code, pattern), 0),
+    mocks: mocksOf(source, code),
   };
 }
 
@@ -149,19 +143,9 @@ function weaker(path: string, before: TestCase, after: TestCase): Finding | unde
       message: `The test ${before.title} runs for ${after.rows} rows of its table, it had ${before.rows}.`,
     };
   }
-  if (after.assertions < before.assertions) {
-    return {
-      rule: 'test-weaker',
-      path,
-      message: `The test ${before.title} checks less: ${after.assertions} assertions, it had ${before.assertions}.`,
-    };
-  }
-  if (after.weak > before.weak && after.assertions - after.weak < before.assertions - before.weak) {
-    return {
-      rule: 'test-weaker',
-      path,
-      message: `The test ${before.title} now has an assertion that passes for nearly any value.`,
-    };
+  const reason = looser(before.checks, after.checks);
+  if (reason !== undefined) {
+    return { rule: 'test-weaker', path, message: `The test ${before.title} ${reason}` };
   }
   if (after.escapes > before.escapes) {
     return {
@@ -241,14 +225,14 @@ function runs(cases: TestCase[]): number {
   return cases.reduce((sum, { rows }) => sum + rows, 0);
 }
 
-function checks(cases: TestCase[]): number {
-  return cases.reduce((sum, { rows, assertions, weak }) => sum + rows * (assertions - weak), 0);
+function strength(cases: TestCase[]): number {
+  return cases.reduce((sum, { rows, checks }) => sum + rows * (checks.assertions - checks.weak), 0);
 }
 
 function removed(file: Compared): Finding[] {
   // As many new tests in the same file, checking no less: renamed, rewritten or made a table.
   const rewritten =
-    runs(file.gained) >= runs(file.lost) && checks(file.gained) >= checks(file.lost);
+    runs(file.gained) >= runs(file.lost) && strength(file.gained) >= strength(file.lost);
   if (rewritten) {
     return [];
   }
@@ -259,12 +243,28 @@ function removed(file: Compared): Finding[] {
   }));
 }
 
+/** With no code changed, a new stand-in can only take something out of the test. */
+function mocked({ path, before, after }: Compared): Finding[] {
+  const added = after.mocks.filter((name) => !before.mocks.includes(name));
+  return before.cases.length === 0
+    ? []
+    : added.map((name) => ({
+        rule: 'test-weaker',
+        path,
+        message: `The tests now use a stand-in for ${name}, and no code changed that would need it.`,
+      }));
+}
+
 export function compareTests(files: ChangedFile[], globs: string[]): Finding[] {
-  const isTest = (path: string) =>
-    globs.length === 0 ? looksLikeTest(path) : globs.some((glob) => matchesGlob(path, glob));
+  const isTest = testMatcher(globs);
   const compared = files
     .filter((file) => isTest(file.path) || isTest(file.previousPath ?? ''))
     .map((file) => compareFile(file, isTest));
   settleMoves(compared);
-  return compared.flatMap((file) => [...file.findings, ...removed(file)]);
+  const onlyTests = !files.some(({ path }) => isScript(path) && !isTest(path));
+  return compared.flatMap((file) => [
+    ...file.findings,
+    ...(onlyTests ? mocked(file) : []),
+    ...removed(file),
+  ]);
 }

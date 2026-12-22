@@ -32,6 +32,15 @@ it('finds the closing bracket, or the end', () => {
   expect(endOfBrackets('f(a', 1)).toBe(3);
 });
 
+const checks = (fixed: number) => ({
+  assertions: fixed,
+  weak: 0,
+  partial: 0,
+  digits: [],
+  fixed,
+  computed: 0,
+});
+
 it('reads titles behind each, and leaves other calls alone', () => {
   const { cases } = readTests(`
     test.each([[1, 'a']])('row %i', (n) => { expect(n).toBe(1); });
@@ -42,9 +51,9 @@ it('reads titles behind each, and leaves other calls alone', () => {
     regex.test('no');
   `);
   expect(cases).toEqual([
-    { title: "'row %i'", rows: 1, assertions: 1, weak: 0, escapes: 0 },
-    { title: "'table'", rows: 1, assertions: 2, weak: 0, escapes: 0 },
-    { title: 'name(1, 2)', rows: 1, assertions: 0, weak: 0, escapes: 0 },
+    { title: "'row %i'", rows: 1, checks: checks(1), escapes: 0 },
+    { title: "'table'", rows: 1, checks: checks(2), escapes: 0 },
+    { title: 'name(1, 2)', rows: 1, checks: checks(0), escapes: 0 },
   ]);
 });
 

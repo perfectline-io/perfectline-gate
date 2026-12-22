@@ -19,3 +19,9 @@ export function looksLikeTest(path: string): boolean {
     (/(?:^|\/)(?:__tests__|tests?|e2e)\//.test(path) && isScript(path))
   );
 }
+
+/** Whether the test runner runs a file: by these globs, or by its name when there are none. */
+export function testMatcher(globs: string[]): (path: string) => boolean {
+  return (path) =>
+    globs.length === 0 ? looksLikeTest(path) : globs.some((glob) => matchesGlob(path, glob));
+}

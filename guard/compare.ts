@@ -1,4 +1,5 @@
-import { compareConfigs, compareSuppressions } from './config.ts';
+import { compareConfigs } from './config.ts';
+import { compareSource } from './look-away.ts';
 import { compareTests } from './tests.ts';
 import type { ChangedFile, Finding, GuardConfig } from './types.ts';
 
@@ -6,7 +7,7 @@ import type { ChangedFile, Finding, GuardConfig } from './types.ts';
 export function compare(files: ChangedFile[], config: GuardConfig): Finding[] {
   return [
     ...compareTests(files, config.tests),
-    ...compareSuppressions(files),
+    ...compareSource(files, config.tests),
     ...compareConfigs(files, config),
   ];
 }

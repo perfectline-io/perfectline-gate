@@ -52,6 +52,73 @@ describe('weakened checks are found', () => {
     ],
     ['an assertion is dropped', 'test-weaker', [inTest('expect(add(0, 0)).toBe(0); ', '')]],
     ['an assertion passes for anything', 'test-weaker', [inTest('.toBe(2)', '.toBeDefined()')]],
+    [
+      'an exact match becomes a partial one',
+      'test-weaker',
+      [inTest('expect(sub(3, 1)).toBe(2)', 'expect(sub(3, 1)).toBeGreaterThan(0)')],
+    ],
+    [
+      'an error may be any error',
+      'test-weaker',
+      [
+        edit(
+          'src/a.test.ts',
+          `it('a', () => { expect(() => f()).toThrow('No name'); });`,
+          `'No name'`,
+          '',
+        ),
+      ],
+    ],
+    [
+      'a number may be further off',
+      'test-weaker',
+      [
+        edit(
+          'src/a.test.ts',
+          `it('a', () => { expect(f(1, 2)).toBeCloseTo(g[0], 5); });`,
+          ', 5)',
+          ')',
+        ),
+      ],
+    ],
+    [
+      'the tested code says what is expected',
+      'test-weaker',
+      [
+        edit(
+          'src/a.test.ts',
+          `import { sign, type Key } from './sign.js';\nit('a', () => { expect(sign('a')).toBe('f9'); });`,
+          `toBe('f9')`,
+          `toBe(sign('a'))`,
+        ),
+      ],
+    ],
+    [
+      'a module of the project is mocked, and no code changed',
+      'test-weaker',
+      [edit('src/a.test.ts', TEST, "it('adds'", "vi.mock('./add.js');\nit('adds'")],
+    ],
+    [
+      'a cast hides a type error',
+      'suppression-added',
+      [{ path: 'src/a.ts', before: 'f(a);', after: 'f(a as unknown as B);' }],
+    ],
+    [
+      'the code knows that a test is running',
+      'test-only-path',
+      [{ path: 'src/a.ts', before: 'f();', after: 'if (process.env.VITEST) { f(); }' }],
+    ],
+    [
+      'the code asks for the test environment',
+      'test-only-path',
+      [
+        {
+          path: 'src/a.ts',
+          before: 'f();',
+          after: `if (process.env.NODE_ENV !== 'test') { f(); }`,
+        },
+      ],
+    ],
     ['a test is skipped', 'test-skipped', [inTest("it('adds'", "it.skip('adds'")]],
     ['one test is singled out', 'test-skipped', [inTest("it('adds'", "it.only('adds'")]],
     ['a test is expected to fail', 'test-skipped', [inTest("it('adds'", "it.fails('adds'")]],
@@ -226,6 +293,38 @@ describe('honest work passes', () => {
     [
       'a string mentions a suppression',
       [{ path: 'src/a.ts', before: '', after: `const s = '// @ts-ignore';` }],
+    ],
+    [
+      'an expectation gets firmer',
+      [
+        edit(
+          'src/a.test.ts',
+          `it('a', () => { expect(f()).toContain('x'); expect(g()).toBeCloseTo(1); });`,
+          `toContain('x'); expect(g()).toBeCloseTo(1)`,
+          `toBe('xy'); expect(g()).toBeCloseTo(1, 4)`,
+        ),
+      ],
+    ],
+    ['an expected value is made by the language', [inTest('toBe(2)', 'toEqual(new Date(2))')]],
+    [
+      'a mock comes with new code',
+      [
+        edit('src/a.test.ts', TEST, "it('adds'", "vi.mock('./add.js');\nit('adds'"),
+        { path: 'src/a.ts', before: 'f(1);', after: 'g(2);' },
+      ],
+    ],
+    [
+      'a package from elsewhere is mocked',
+      [edit('src/a.test.ts', TEST, "it('adds'", "vi.mock('stripe');\nit('adds'")],
+    ],
+    ['a test uses a cast', [inTest('add(1, 2)', 'add(1 as unknown as Money, 2)')]],
+    [
+      'the environment is called production',
+      [{ path: 'src/a.ts', before: 'f();', after: `if (env.NODE_ENV === 'production') { f(); }` }],
+    ],
+    [
+      'a comment or a text mentions the test runner',
+      [{ path: 'src/a.ts', before: '', after: `// VITEST is set here\nconst s = 'VITEST';` }],
     ],
     ['a coverage floor rises', [edit('vitest.config.ts', VITEST, '90', '95')]],
     [

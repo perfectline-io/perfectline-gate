@@ -1,0 +1,38 @@
+name: Old tests
+
+# Runs the tests that a pull request edits, moves or deletes, as they were
+# before, against its new code. A failure is a question for the reviewer, not a
+# verdict: a deliberate change in behaviour makes old tests fail too. So don't
+# require this job in the branch rules.
+#
+# It runs the pull request's code, so it gets a read-only token and no secrets,
+# and it stays apart from the gate guard, which never runs any of it.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: old-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  old-tests:
+    name: Old tests, new code
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run --silent old-tests -- "origin/$BASE_REF"
+        env:
+          BASE_REF: ${{ github.base_ref }}

@@ -4,22 +4,30 @@ import { defineConfig } from 'vitest/config';
 // A CLI flag rather than an env var so the script runs in any shell, cmd.exe too.
 export default defineConfig(({ mode }) => ({
   test: {
-    include: ['src/**/*.test.ts'],
+    include: ['{src,guard}/**/*.test.ts'],
     coverage: {
       provider: 'v8',
       // text-summary for the hook output; json (coverage/coverage-final.json)
       // for tools that read Istanbul coverage.
       reporter: ['text-summary', 'json'],
       // Listing src/** means a file no test imports still counts, at 0%.
-      include: ['src/**'],
-      exclude: ['**/*.test.*', '**/*.d.ts'],
+      include: ['src/**', 'guard/**'],
+      // main.ts and run-old-tests.ts only connect the tested parts to the command
+      // line, git and GitHub. `npm run prove` runs both.
+      exclude: [
+        '**/*.test.*',
+        '**/*.d.ts',
+        'guard/main.ts',
+        'guard/run-old-tests.ts',
+        'guard/types.ts',
+      ],
       // A floor, not a target. Set it to today's numbers, rounded down, and
       // raise it when coverage rises (`npm run coverage:ratchet`).
       thresholds: {
-        lines: 90,
-        functions: 90,
-        branches: 85,
-        statements: 90,
+        'src/**': { lines: 90, functions: 90, branches: 85, statements: 90 },
+        // The guard has a floor of its own. Under a shared one, its tests
+        // would make up for missing ones in your code.
+        'guard/**': { lines: 95, functions: 95, branches: 90, statements: 95 },
         // On demand only: in the hook, autoUpdate would rewrite this file
         // mid-commit and leave it dirty.
         autoUpdate: mode === 'ratchet' ? (n: number) => Math.floor(n) : false,

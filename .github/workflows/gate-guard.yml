@@ -1,0 +1,47 @@
+name: Gate guard
+
+# CI runs the workflow files of the pull request itself, so a pull request can
+# edit its own judge. This one runs from the default branch, whatever the pull
+# request changes. It reads the change as data: it never checks it out, never
+# installs its dependencies and never runs any of it. Keep it that way, because
+# this job's token can write commit statuses.
+#
+# The verdict is the commit status "Gate guard". Require it in the branch rules.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  judge:
+    name: Compare the checks
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request && startsWith(github.event.comment.body, '/allow '))
+    # One at a time for each pull request, or a slow run could overwrite the verdict of a newer
+    # one. Each reads the pull request as it is when it starts. Here and not for the whole
+    # workflow, where any comment would push a waiting run out of the queue.
+    concurrency:
+      group: gate-guard-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: node guard/main.ts --github
+        env:
+          GH_TOKEN: ${{ github.token }}

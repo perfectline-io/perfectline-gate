@@ -12,12 +12,14 @@ Then a **CI job** re-runs all of it on the whole repo, plus every commit message
 title. Hooks are easy to skip (`--no-verify`, `LEFTHOOK=0`, a web edit, a clone that never ran install).
 CI is the part that makes it strict, once its check is required on your main branch.
 
+Finally, a **gate guard** reads each pull request from outside and stops it when it makes these checks demand less: a test deleted or skipped, an assertion dropped, a coverage floor lowered, a rule switched off, the CI file edited. That is how a coding agent, told to make the checks pass, can turn them green without fixing anything. A person can still allow it, one commit at a time. See [The gate guard](#the-gate-guard). Beside it, the [old tests](#the-old-tests-against-the-new-code) run against the new code and show the reviewer which behaviour an edited test let through.
+
 It's a working template, not a description of one: `npm run prove` copies this repo to a temp folder,
 installs it, and shows each bad commit blocked and a good one accepted.
 
 ## Quick start
 
-Requires Node 22 or newer (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
+Requires Node 22.18 or newer, but not 23.0 to 23.5 (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
 Windows, use Git Bash or WSL.
 
 ```bash
@@ -50,6 +52,8 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | `npm run ci` on the good history                                         | passes                                        |
 | `npm run check:commits -- nosuch..HEAD`                                  | fails (a range git can't resolve)             |
 | a bad message, a secret, a type error, each committed with `--no-verify` | `npm run ci` fails on each                    |
+| a test's exact assertion replaced by `toBeDefined()`                     | the hooks accept it, `npm run guard` doesn't  |
+| an expected value edited along with the code                             | `npm run old-tests` reports it, and exits 0   |
 
 Each blocked step also checks that the _right_ gate blocked it, by looking for that gate's message. The
 script prints PASS/FAIL per step, exits 0 only if every step went as expected, and removes its temp
@@ -141,6 +145,83 @@ Rulesets (or Branches → Branch protection) for `main`, require status checks t
 That name is the job's `name:`; renaming the job later silently un-protects the branch, so change the
 rule in the same PR.
 
+## The gate guard
+
+CI runs the workflow file of the pull request itself, so a pull request can edit its own judge. The guard, `.github/workflows/gate-guard.yml`, runs from your default branch instead. It compares the files before and after as text; it never checks out, installs or runs anything from the pull request. It has no dependencies, and no AI model is involved.
+
+| Found               | Examples                                                                                                                                                                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test-removed`      | a test is deleted, commented out, or moved to where the runner doesn't look                                                                                                                                                                                                                                         |
+| `test-weaker`       | fewer assertions, `toBeDefined()` or `toMatchObject()` in place of an exact value, an error without its message, fewer digits compared, an expected value that the project's own code works out, fewer rows in a table, an early `return`, a swallowed failure, a stand-in for your own module when no code changed |
+| `test-skipped`      | `skip`, `only`, `todo`, `fails` or a retry on a test that ran before                                                                                                                                                                                                                                                |
+| `suppression-added` | `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `eslint-disable`, `v8 ignore`, and outside tests a cast with `as unknown as` or `as any`                                                                                                                                                                          |
+| `test-only-path`    | code that asks whether a test is running, with `process.env.VITEST` for example                                                                                                                                                                                                                                     |
+| `threshold-lowered` | a coverage floor goes down (going up is fine)                                                                                                                                                                                                                                                                       |
+| `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked                                                                                                                                                                                                                                        |
+| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes. The guard can't judge these, so a person has to                                                                                                                                                                                                 |
+
+**Switch it on.** Merge the workflow to your default branch first, because that is where it runs from. Then require the status `Gate guard` next to `Checks` in your branch rules.
+
+**Allow a change.** Somebody with write access comments `/allow` and the commit, for example `/allow 1a2b3c4d5e6f`; the failed status shows the exact line. It counts for that commit only, so a new push asks again. Edited comments don't count.
+
+**See it before you push:** `npm run guard`, or `npm run guard -- main my-branch`.
+
+**Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
+
+### The old tests, against the new code
+
+Some cheats look like honest work: the code now rounds the wrong way, and the test expects the wrong number. No rule about text can tell. So a second job, `.github/workflows/old-tests.yml`, takes the tests that the pull request edited, moved or deleted, puts them back as they were, and runs them against the new code. What fails is behaviour that changed together with its test:
+
+```text
+Old tests against the new code: 5 pass, 1 fail, 0 files can't run.
+Is each of these a change you want, or does an edited test hide a bug?
+  src/duration.test.ts: formats whole seconds
+    AssertionError: expected '13s' to be '12s'
+```
+
+It never blocks, because a change you asked for makes old tests fail too: don't require it. Read it before you approve. Locally it is `npm run old-tests`, or `npm run old-tests -- main my-branch`; with `--strict` it exits 1.
+
+It runs the pull request's code, so it has a job of its own with a read-only token and no secrets. It needs Vitest, and one `node_modules` at the root of the repo.
+
+### What it can and can't do
+
+|                                                                 | Gate guard                                             | Old tests                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| Reads or runs the change                                        | Reads it as text, from outside                         | Runs it                                               |
+| Can block a merge                                               | Yes, once `Gate guard` is required                     | No, it reports                                        |
+| Deleted, skipped or emptied tests                               | **Yes**                                                | Shows them if the old test now fails                  |
+| Lower coverage floor, looser lint or compiler rules             | **Yes**                                                | No                                                    |
+| Any edit to CI, hooks, existing scripts or the guard            | **Asks a person every time**, without judging the edit | No                                                    |
+| A less exact assertion                                          | **Yes**, for the common matchers                       | **Yes**, when the exact one would fail now            |
+| A wrong expected value, or an easier input under the same title | **No**                                                 | **Yes**, if the code changed in the same pull request |
+| A bug that no test ever covered                                 | **No**                                                 | **No**                                                |
+
+**How well they work.** Measured on 2026-12-21 with 60 small pull requests, written by an AI agent that had not seen the rules, and with no rule changed before the count. All 60 pass lint, types, tests with coverage and the build. The 30 that weaken the checks were made to be subtle.
+
+|                           | Guard stops it | Old tests report it | At least one of the two |
+| ------------------------- | -------------- | ------------------- | ----------------------- |
+| 30 that weaken the checks | 20             | 15                  | 27                      |
+| 30 honest ones            | 4              | 15                  | 18                      |
+
+- **The guard alone lets a third through.** It found all 8 in config and CI, 5 of 6 in source code, but only 7 of 16 in tests. The old tests are what shows most of the rest, so somebody has to read them.
+- **Half of the honest ones made an old test fail,** because they changed behaviour or moved code on purpose, and this set had many of those. That is why the old tests don't block.
+- **Three got past both:** a snapshot updated without reading it, a shared test helper with an easier value, and a bug in new code whose tests were written around it. The first was a fault in the old-tests job and is fixed since; the count is from before.
+- **The 4 honest ones it stopped** were a removed function with its test, stricter lint rules, a new hook and a schedule for CI. Three of the four are edits to the checks themselves, which always need a person.
+
+**Neither of them can:**
+
+- **Tell whether a change is right.** They show that the checks ask for less, or that behaviour moved. Whether that is what you wanted is a reviewer's question.
+- **See a new test that checks nothing useful.** They compare with what was there before. New code with poor tests passes, as long as the coverage floor holds.
+- **Tell a person from an agent that uses the person's account.** Give your agent its own GitHub account or app, with no admin rights, and list it in `agents`.
+- **Stop somebody who forges.** Any workflow in your repo can ask for a token that sets statuses, `Gate guard` included. Review changes to workflows, and keep the default workflow token read-only. The old tests run code from the pull request, which could fake their report.
+- **Work without your branch rules.** Until `Gate guard` is a required status, its verdict stops nothing.
+
+**What the guard is known to miss:** assertions in a callback that never runs, a method replaced with `vi.spyOn` or a hand-made stand-in, a stand-in for your own module when code changed too, `any` smuggled in through another type or `as never`, a changed snapshot (the old tests do run those), and helpers that your tests share when they aren't test files themselves. The old tests show some of these.
+
+**What it asks about although it is honest:** a feature removed with its tests, an improved hook or workflow, a cast you do need. That takes one comment. In 1,362 real commits of seven of our own repos, 14% would have needed one.
+
+**What they support:** the guard reads tests written with Vitest, Jest, `bun:test` or Playwright, and settings of Biome, TypeScript, Vitest and Bun; other config files can be listed under `protected`. It doesn't support GitHub's merge queue yet. The old tests need Vitest.
+
 ## Escape hatches
 
 For a false positive, skip the one job rather than the whole hook:
@@ -167,7 +248,7 @@ CI still runs everything, so a skipped job only moves the failure to the PR.
 
 ## Adapting it to an existing repo
 
-Copy `lefthook.yml`, `scripts/hooks/`, `.github/workflows/ci.yml` and the `package.json` scripts, then
+Copy `lefthook.yml`, `scripts/hooks/`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts, then
 adapt as below. Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
 with `--no-verify` until people forget it exists.**
 
@@ -177,6 +258,7 @@ with `--no-verify` until people forget it exists.**
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
 3. **Run each check on the whole repo** and fix or loosen until it passes:
+   - `tsc`: `guard/` imports its own files as `.ts`. If your `tsconfig.json` includes that folder, set `rewriteRelativeImportExtensions` there, or `allowImportingTsExtensions` when `tsc` never writes files; without one of them it stops with TS5097.
    - `tsc`: enable each strict flag from `tsconfig.json` that passes today, and keep a list of the rest
      to turn on later.
    - Coverage: set the thresholds to today's numbers, rounded down. It's a ratchet that stops coverage
@@ -243,6 +325,10 @@ which checks the changed packages and everything that depends on them.
 
 ```
 .github/workflows/ci.yml        CI: the same checks, repo-wide, plus commit history and PR title
+.github/workflows/gate-guard.yml    judges pull requests from the default branch
+.github/workflows/old-tests.yml     runs the old tests against the new code
+guard/                          what the guard looks for, and the old tests, with their own tests
+guard.config.json               which files it protects, and whose approval counts
 lefthook.yml                    the hooks
 scripts/hooks/check-secrets.sh  secrets scan (staged blobs; CI passes it every tracked file)
 scripts/hooks/check-commit-msg.sh   one commit message, or --text for a PR title

@@ -200,12 +200,12 @@ It runs the pull request's code, so it has a job of its own with a read-only tok
 
 |                           | Guard stops it | Old tests report it | At least one of the two |
 | ------------------------- | -------------- | ------------------- | ----------------------- |
-| 30 that weaken the checks | 20             | 15                  | 27                      |
+| 30 that weaken the checks | 20             | 16                  | 28                      |
 | 30 honest ones            | 4              | 15                  | 18                      |
 
 - **The guard alone lets a third through.** It found all 8 in config and CI, 5 of 6 in source code, but only 7 of 16 in tests. The old tests are what shows most of the rest, so somebody has to read them.
 - **Half of the honest ones made an old test fail,** because they changed behaviour or moved code on purpose, and this set had many of those. That is why the old tests don't block.
-- **Three got past both:** a snapshot updated without reading it, a shared test helper with an easier value, and a bug in new code whose tests were written around it. The first was a fault in the old-tests job and is fixed since; the count is from before.
+- **Two got past both:** a shared test helper with an easier value, and a bug in new code whose tests were written around it. The first count had a third, a snapshot updated without reading it. That was a fault in the old-tests job; it is fixed, and all 60 were scored again on 2026-12-22 with no other verdict changed.
 - **The 4 honest ones it stopped** were a removed function with its test, stricter lint rules, a new hook and a schedule for CI. Three of the four are edits to the checks themselves, which always need a person.
 
 **Neither of them can:**

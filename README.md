@@ -1,4 +1,4 @@
-# strict-precommit-typescript
+# PerfectLine Gate
 
 A strict pre-commit gate for TypeScript repos. Every commit has to pass:
 

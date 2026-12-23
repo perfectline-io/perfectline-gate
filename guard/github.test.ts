@@ -26,6 +26,11 @@ function commit(files: Record<string, string>): string {
 }
 
 beforeAll(() => {
+  // In a hook, git's own variables can point at the repo being committed to:
+  // `git commit -a` sets GIT_INDEX_FILE. The git calls below must not follow them.
+  const local = execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+  for (const name of local.trim().split('\n')) delete process.env[name];
+
   folder = mkdtempSync(join(tmpdir(), 'gate-guard-'));
   execFileSync('git', ['init', '-q', '-b', 'main', folder]);
   git = gitIn(folder);

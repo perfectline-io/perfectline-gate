@@ -31,7 +31,7 @@ trap 'rm -rf "$work"' EXIT
 # Make the run independent of the caller's environment: no skipped hooks, no
 # global git config (a global core.hooksPath would hide lefthook's hooks, and
 # commit signing would prompt).
-unset LEFTHOOK LEFTHOOK_EXCLUDE GIT_DIR GIT_WORK_TREE
+unset LEFTHOOK LEFTHOOK_EXCLUDE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 # Node would otherwise leave a compile cache in TMPDIR after the cleanup.
 export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1 NO_COLOR=1
 export NODE_DISABLE_COMPILE_CACHE=1
@@ -147,6 +147,18 @@ else
   echo "Nothing else can be checked without a first commit."
   exit 1
 fi
+
+# `git commit -a` hands the hooks an index of its own (GIT_INDEX_FILE). Tests
+# that run git in a temp folder once wrote into it, and the commit failed.
+echo "Some notes." >>README.md
+echo "// A comment." >>vitest.config.ts
+if run git commit -a -m "docs: add a note"; then
+  pass "git commit -a is accepted"
+  git reset -q --hard HEAD~1
+else
+  fail "git commit -a was blocked"
+fi
+reset_tree
 
 echo ""
 echo "Each gate blocks a bad commit"

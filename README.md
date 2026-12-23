@@ -40,6 +40,7 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | Step                                                                     | Expected                                      |
 | ------------------------------------------------------------------------ | --------------------------------------------- |
 | a good first commit                                                      | accepted                                      |
+| `git commit -a` with a good change                                       | accepted                                      |
 | commit message `updated stuff`                                           | blocked by `conventional-commit`              |
 | a commit message that is only `#` comments                               | blocked by `conventional-commit`              |
 | `git commit -v` of a 30,000-line file, good message                      | accepted                                      |

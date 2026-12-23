@@ -17,6 +17,8 @@ it.each([
   ['a template that never ends', '`// no', '`', ''],
   ['a regex', 'f(/[/"]\\/"/g) // x', 'f( g)', '// x'],
   ['a regex after a keyword', `return /'/ // x`, 'return', '// x'],
+  ['a regex in a loop', `for (const a of /'/g[f](b)) // x`, 'for (const a of g[f](b))', '// x'],
+  ['a division by a name like a keyword', 'a = of / 2 // x', 'a = of / 2', '// x'],
   ['a division', 'a / b // x', 'a / b', '// x'],
   ['a slash without a partner', 'f(/ b', 'f(/ b', ''],
 ])('separates code and comments: %s', (_name, source, code, comments) => {
@@ -51,15 +53,18 @@ it('reads titles behind each, and leaves other calls alone', () => {
     regex.test('no');
   `);
   expect(cases).toEqual([
-    { title: "'row %i'", rows: 1, checks: checks(1), escapes: 0 },
-    { title: "'table'", rows: 1, checks: checks(2), escapes: 0 },
-    { title: 'name(1, 2)', rows: 1, checks: checks(0), escapes: 0 },
+    { title: "'row %i'", rows: 1, checks: checks(1), escapes: 0, skips: 0 },
+    { title: "'table'", rows: 0, checks: checks(2), escapes: 0, skips: 0 },
+    { title: 'name(1, 2)', rows: 1, checks: checks(0), escapes: 0, skips: 0 },
   ]);
 });
 
 it.each([
   ['a list', 'test.each([[1, [2]], f(3, 4), 5,])', 3],
-  ['an empty list', 'test.each([])', 1],
+  ['an empty list', 'test.each([])', 0],
+  ['an empty list by name', 'const rows = [];\ntest.each(rows)', 0],
+  ['an empty list that grows', 'test.each([].concat(more))', 1],
+  ['a table with only a header', 'test.each`\n a | b\n`', 0],
   ['a list by name', 'const rows: Row[] = [1, 2];\ntest.each(rows)', 2],
   ['a list from elsewhere', 'test.each(imported)', 1],
   ['a list made by a call', 'test.each([1, 2].map(f))', 2],

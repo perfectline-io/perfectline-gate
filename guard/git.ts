@@ -53,7 +53,8 @@ export function changedFiles(git: Git, base: string, head: string): ChangedFile[
   }));
 }
 
-function read(git: Git, commit: string, path: string): string {
+/** A file as it was in a commit, or nothing when it wasn't there. */
+export function read(git: Git, commit: string, path: string): string {
   const [entry] = git('ls-tree', '-z', commit, '--', `:(literal)${path}`).split('\0');
   // A submodule has no contents here.
   return entry?.includes(' blob ') ? git('cat-file', 'blob', `${commit}:${path}`) : '';

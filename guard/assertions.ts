@@ -96,6 +96,30 @@ function firm({ assertions, weak, partial }: Checks): number {
   return assertions - weak - partial;
 }
 
+/** What several tests check together, each as often as it runs. */
+export function total(parts: { checks: Checks; times: number }[]): Checks {
+  const sum = (key: Exclude<keyof Checks, 'digits'>) =>
+    parts.reduce((all, { checks, times }) => all + checks[key] * times, 0);
+  return {
+    assertions: sum('assertions'),
+    weak: sum('weak'),
+    partial: sum('partial'),
+    digits: parts.flatMap(({ checks }) => checks.digits),
+    fixed: sum('fixed'),
+    computed: sum('computed'),
+  };
+}
+
+/** Whether a comparison of numbers got less close. With new ones added, the closest are compared. */
+function furtherOff(before: number[], after: number[]): boolean {
+  const inOrder = (digits: number[]) =>
+    before.length === after.length ? digits : digits.toSorted((a, b) => b - a);
+  const now = inOrder(after);
+  return (
+    after.length >= before.length && inOrder(before).some((digits, at) => (now[at] ?? 0) < digits)
+  );
+}
+
 /** Why the second demands less than the first, to follow the name of the test. */
 export function looser(before: Checks, after: Checks): string | undefined {
   if (after.assertions < before.assertions) {
@@ -104,11 +128,15 @@ export function looser(before: Checks, after: Checks): string | undefined {
   if (after.weak > before.weak && after.assertions - after.weak < before.assertions - before.weak) {
     return 'now has an assertion that passes for nearly any value.';
   }
+  return vaguer(before, after);
+}
+
+/** The same, without counting the assertions. */
+export function vaguer(before: Checks, after: Checks): string | undefined {
   if (after.partial > before.partial && firm(after) < firm(before)) {
     return 'now checks only a part of a value that it checked whole.';
   }
-  const sameNumbers = after.digits.length === before.digits.length;
-  if (sameNumbers && after.digits.some((digits, at) => digits < (before.digits[at] ?? 0))) {
+  if (furtherOff(before.digits, after.digits)) {
     return 'now lets a number be further off.';
   }
   if (after.computed > before.computed && after.fixed < before.fixed) {

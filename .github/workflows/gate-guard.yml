@@ -16,16 +16,18 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: gate-guard-${{ github.event.pull_request.number || github.event.issue.number }}-${{ github.event.comment.id || 'push' }}
-  cancel-in-progress: true
-
 jobs:
   judge:
     name: Compare the checks
     if: >-
       github.event_name == 'pull_request_target' ||
       (github.event.issue.pull_request && startsWith(github.event.comment.body, '/allow '))
+    # One at a time for each pull request, or a slow run could overwrite the verdict of a newer
+    # one. Each reads the pull request as it is when it starts. Here and not for the whole
+    # workflow, where any comment would push a waiting run out of the queue.
+    concurrency:
+      group: gate-guard-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -19,14 +19,22 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { changedFiles, gitIn } from './git.ts';
-import { describeOldTests, type OldFile, oldTests, readReport, testsToRun } from './old-tests.ts';
+import { changedFiles, gitIn, read } from './git.ts';
+import {
+  describeOldTests,
+  hasFailures,
+  type OldFile,
+  type OldTestResult,
+  oldTests,
+  readReport,
+  testsToRun,
+} from './old-tests.ts';
 import { parseSettings } from './settings.ts';
 
 const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
 const git = gitIn(root);
 
-function runIn(folder: string, files: OldFile[], tests: string[]): string {
+function runIn(folder: string, files: OldFile[], tests: string[]): OldTestResult {
   symlinkSync(join(root, 'node_modules'), join(folder, 'node_modules'), 'junction');
   for (const { path, source } of files) {
     mkdirSync(dirname(join(folder, path)), { recursive: true });
@@ -44,7 +52,7 @@ function runIn(folder: string, files: OldFile[], tests: string[]): string {
   if (!existsSync(output)) {
     throw new Error(`Vitest did not run:\n${run.stdout}${run.stderr}`);
   }
-  return describeOldTests(readReport(JSON.parse(readFileSync(output, 'utf8')), folder, tests));
+  return readReport(JSON.parse(readFileSync(output, 'utf8')), folder, tests, run.status);
 }
 
 function report(text: string, failed: boolean): void {
@@ -62,10 +70,16 @@ function report(text: string, failed: boolean): void {
   }
 }
 
+/** Which files were tests before the change: it may have moved them out of today's patterns. */
+function oldGlobs(base: string, head: string): string[] {
+  const before = git('merge-base', base, head).trim();
+  const settings = read(git, before, 'guard.config.json');
+  return parseSettings(settings || readFileSync(join(root, 'guard.config.json'), 'utf8')).tests;
+}
+
 function main(args: string[]): void {
   const [base = 'origin/main', head = 'HEAD'] = args.filter((arg) => arg !== '--strict');
-  const { tests: globs } = parseSettings(readFileSync(join(root, 'guard.config.json'), 'utf8'));
-  const files = oldTests(changedFiles(git, base, head), globs);
+  const files = oldTests(changedFiles(git, base, head), oldGlobs(base, head));
   const tests = testsToRun(files);
   if (tests.length === 0) {
     report('No existing test was changed.', false);
@@ -76,9 +90,9 @@ function main(args: string[]): void {
   const folder = join(temp, 'repo');
   try {
     git('worktree', 'add', '--quiet', '--detach', folder, head);
-    const text = runIn(folder, files, tests);
-    const failed = !text.startsWith('The old versions');
-    report(text, failed);
+    const result = runIn(folder, files, tests);
+    const failed = hasFailures(result);
+    report(describeOldTests(result), failed);
     process.exitCode = failed && args.includes('--strict') ? 1 : 0;
   } finally {
     rmSync(temp, { recursive: true, force: true });

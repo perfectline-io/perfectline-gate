@@ -55,8 +55,9 @@ const REPORT = {
 const PATHS = ['src/a.test.ts', 'src/b.test.ts', 'src/gone.test.ts'];
 
 it('reads which old tests fail, and which files can not run', () => {
-  expect(readReport(REPORT, '/tmp/x', PATHS)).toEqual({
+  expect(readReport(REPORT, '/tmp/x', PATHS, 1)).toEqual({
     passed: 1,
+    skipped: 1,
     failed: [
       {
         path: 'src/a.test.ts',
@@ -73,14 +74,52 @@ it('reads which old tests fail, and which files can not run', () => {
 });
 
 it('says what to look at', () => {
-  const text = describeOldTests(readReport(REPORT, '/tmp/x', PATHS));
-  expect(text).toContain("1 pass, 2 fail, 2 files can't run");
+  const text = describeOldTests(readReport(REPORT, '/tmp/x', PATHS, 1));
+  expect(text).toContain("1 pass, 2 fail, 2 files can't run, 1 skipped");
   expect(text).toContain("src/a.test.ts: rounds down\n    AssertionError: expected '13s'");
   expect(text).toContain("src/b.test.ts can't run\n    Cannot find module");
 });
 
 it('is brief when nothing fails', () => {
-  expect(describeOldTests({ passed: 4, failed: [], broken: [] })).toBe(
-    'The old versions of the changed tests still pass (4).',
-  );
+  const fine = { passed: 4, skipped: 0, failed: [], broken: [] };
+  expect(describeOldTests(fine)).toBe('The old versions of the changed tests still pass (4).');
+  expect(describeOldTests({ ...fine, skipped: 2 })).toContain('still pass (4, 2 skipped)');
+});
+
+it('does not say that skipped tests pass', () => {
+  const text = describeOldTests({ passed: 0, skipped: 3, failed: [], broken: [] });
+  expect(text).toContain('all skipped (3)');
+  expect(text).not.toContain('pass');
+});
+
+const passing = (more: object) => ({
+  testResults: [
+    { name: '/x/a.test.ts', assertionResults: [{ fullName: 'a', status: 'passed' }], ...more },
+  ],
+});
+
+it.each([
+  [
+    'a hook after passing tests',
+    { status: 'failed', message: 'Error: not closed\nmore' },
+    1,
+    'Error: not closed',
+  ],
+  [
+    'a file that failed without a word',
+    { status: 'failed' },
+    1,
+    'Something outside its tests failed.',
+  ],
+])('reports %s', (_name, more, ended, reason) => {
+  const result = readReport(passing(more), '/x', ['a.test.ts'], ended);
+  expect(result).toMatchObject({ passed: 1, failed: [], broken: [{ path: 'a.test.ts', reason }] });
+});
+
+it('reports a runner that ends with an error of its own', () => {
+  const result = readReport(passing({ status: 'passed', message: '' }), '/x', ['a.test.ts'], 1);
+  expect(result.broken).toEqual([
+    { path: 'The test runner', reason: expect.stringContaining('outside the tests') },
+  ]);
+  expect(readReport(passing({}), '/x', ['a.test.ts'], 0).broken).toEqual([]);
 });

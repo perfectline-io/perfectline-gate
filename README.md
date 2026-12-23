@@ -19,7 +19,7 @@ installs it, and shows each bad commit blocked and a good one accepted.
 
 ## Quick start
 
-Requires Node 22.18 or newer (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
+Requires Node 22.18 or newer, but not 23.0 to 23.5 (`.nvmrc` pins 24), npm and git. bash is needed for the hook scripts; on
 Windows, use Git Bash or WSL.
 
 ```bash
@@ -258,6 +258,7 @@ with `--no-verify` until people forget it exists.**
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
 3. **Run each check on the whole repo** and fix or loosen until it passes:
+   - `tsc`: `guard/` imports its own files as `.ts`. If your `tsconfig.json` includes that folder, set `rewriteRelativeImportExtensions` there, or `allowImportingTsExtensions` when `tsc` never writes files; without one of them it stops with TS5097.
    - `tsc`: enable each strict flag from `tsconfig.json` that passes today, and keep a list of the rest
      to turn on later.
    - Coverage: set the thresholds to today's numbers, rounded down. It's a ratchet that stops coverage

@@ -13,6 +13,14 @@ const RUNNER = /\b(?:VITEST\w*|JEST_WORKER_ID)\b|\bimport\.meta\.vitest\b/g;
 const RUNNER_IN_TEXT =
   /\[\s*['"](?:VITEST\w*|JEST_WORKER_ID)['"]\s*\]|\bNODE_ENV\b['"\])\s]*[!=]==?\s*['"]test['"]|['"]test['"]\s*[!=]==?\s*[\w.]*\bNODE_ENV\b/g;
 
+/** Its brackets or its comparison have to be code: a text can show an example. */
+function asksInText(code: string, uncommented: string): number {
+  return [...uncommented.matchAll(RUNNER_IN_TEXT)].filter((match) => {
+    const compares = match[0].search(/[!=]==?/);
+    return /\S/.test(code.charAt(match.index + Math.max(0, compares)));
+  }).length;
+}
+
 interface Amounts {
   comments: number;
   casts: number;
@@ -27,7 +35,7 @@ function amounts(source: string | null): Amounts {
   return {
     comments: count(comments, SUPPRESSION),
     casts: count(code, BLIND_CAST),
-    runner: count(code, RUNNER) + count(uncommented, RUNNER_IN_TEXT),
+    runner: count(code, RUNNER) + asksInText(code, uncommented),
   };
 }
 

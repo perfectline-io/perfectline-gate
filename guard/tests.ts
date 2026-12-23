@@ -1,7 +1,18 @@
 // What a test file checks, and whether a change makes it check less.
 
-import { type Checks, count, importedNames, looser, mocksOf, readChecks } from './assertions.ts';
+import {
+  type Checks,
+  count,
+  importedNames,
+  looser,
+  mocksOf,
+  readChecks,
+  total,
+  vaguer,
+} from './assertions.ts';
+import { openingOfCall, rowsOfTable, titleAt } from './calls.ts';
 import { isScript, testMatcher } from './paths.ts';
+import { skippedGroups, skipsIn } from './skips.ts';
 import { endOfBrackets, mask } from './source.ts';
 import type { ChangedFile, Finding } from './types.ts';
 
@@ -12,6 +23,8 @@ interface TestCase {
   checks: Checks;
   /** Ways for the test to pass without reaching an assertion, or in spite of one that fails. */
   escapes: number;
+  /** Marks that skip it, single it out or let it fail, on itself or on a group around it. */
+  skips: number;
 }
 
 interface TestFile {
@@ -30,81 +43,13 @@ const MODIFIERS = new Set(
     ' ',
   ),
 );
-/** These take arguments of their own first: `test.each(rows)('title', …)`. */
-const FACTORIES = new Set(['each', 'for', 'skipIf', 'runIf', 'todoIf', 'if']);
-
-const ESCAPE = /\breturn\s*;|\bcatch\b|\bprocess\.env\b/g;
-const SKIPS = [
-  /(?<![\w$.])(?:test|it|describe|suite)(?:\.\w+)*\.(?:skip|only|todo|fixme|fails|failing|skipIf|runIf|todoIf|if)\b/g,
-  /(?<![\w$.])(?:xit|xtest|xdescribe|fit|fdescribe)\s*\(/g,
-  /(?<![\w$.])(?:ctx|context|t)\.skip\s*\(/g,
-  /\b(?:skip|only|todo|fails)\s*:\s*true\b/g,
-  /\bretry\s*:\s*[1-9]/g,
-];
-
-/** The number of items in a list, given where its bracket opens. */
-function itemsOfList(code: string, open: number): number {
-  const end = endOfBrackets(code, open) - 1;
-  let items = 0;
-  let hasItem = false;
-  for (let at = open + 1; at < end; at += 1) {
-    if (code[at] === ',') {
-      items += hasItem ? 1 : 0;
-      hasItem = false;
-      continue;
-    }
-    hasItem ||= /\S/.test(code.charAt(at));
-    if ('([{'.includes(code.charAt(at))) {
-      at = endOfBrackets(code, at) - 1;
-    }
-  }
-  return items + (hasItem ? 1 : 0);
-}
-
-/** The rows of `each([…])`, of a list named elsewhere in the file, or of a template table. */
-function rowsOfTable(source: string, code: string, at: number): number {
-  if (code[at] === '`') {
-    const lines = source.slice(at + 1, source.indexOf('`', at + 1)).split('\n');
-    return Math.max(1, lines.filter((line) => line.trim() !== '').length - 1);
-  }
-  const start = at + 1 + code.slice(at + 1).search(/\S/);
-  if (code[start] === '[') {
-    return Math.max(1, itemsOfList(code, start));
-  }
-  const name = /^[\w$]+/.exec(code.slice(start))?.[0];
-  const list =
-    name &&
-    new RegExp(`\\b(?:const|let|var)\\s+${name.replaceAll('$', '\\$')}\\b[^=;]*=\\s*\\[`).exec(
-      code,
-    );
-  return list ? Math.max(1, itemsOfList(code, list.index + list[0].length - 1)) : 1;
-}
-
-/** Where the brackets with the title open, past the arguments of `each` and the like. */
-function openingOfCall(source: string, code: string, at: number, modifiers: string[]): number {
-  if (!FACTORIES.has(modifiers.at(-1) ?? '')) {
-    return at;
-  }
-  const end = code[at] === '`' ? source.indexOf('`', at + 1) + 1 : endOfBrackets(code, at);
-  const next = code.slice(end).search(/\S/);
-  return next === -1 ? code.length : end + next;
-}
-
-/** The first argument as written, with its spaces evened out. */
-function titleAt(source: string, code: string, open: number, end: number): string {
-  let at = open + 1;
-  while (at < end - 1 && code[at] !== ',') {
-    at = '([{'.includes(code.charAt(at)) ? endOfBrackets(code, at) : at + 1;
-  }
-  return source
-    .slice(open + 1, at)
-    .trim()
-    .replace(/\s+/g, ' ');
-}
+const ESCAPE =
+  /\breturn\b(?:[ \t]+(?:undefined|void[ \t]+0)\b)?[ \t]*(?=[;}\r\n]|$)|\bcatch\b|\bprocess\.env\b/g;
 
 export function readTests(source: string): TestFile {
   const { code } = mask(source);
   const names = importedNames(source, code);
+  const groups = skippedGroups(source, code);
   const cases: TestCase[] = [];
   for (const match of code.matchAll(CALL)) {
     const modifiers = (match[1] ?? '').split('.').filter(Boolean);
@@ -120,11 +65,14 @@ export function readTests(source: string): TestFile {
       rows: open === at ? 1 : rowsOfTable(source, code, at),
       checks: readChecks(body, names),
       escapes: count(body, ESCAPE),
+      skips: groups
+        .filter((group) => group.start < match.index && end <= group.end)
+        .reduce((sum, group) => sum + group.skips, skipsIn(code.slice(match.index, end))),
     });
   }
   return {
     cases,
-    skips: SKIPS.reduce((sum, pattern) => sum + count(code, pattern), 0),
+    skips: skipsIn(code),
     mocks: mocksOf(source, code),
   };
 }
@@ -154,7 +102,7 @@ function weaker(path: string, before: TestCase, after: TestCase): Finding | unde
       message: `The test ${before.title} can now end early, or hide an assertion that fails.`,
     };
   }
-  return undefined;
+  return after.skips > before.skips ? skipped(path) : undefined;
 }
 
 interface Compared {
@@ -172,6 +120,10 @@ function skipped(path: string): Finding {
     path,
     message: 'A test is skipped, singled out, retried or expected to fail, and was not before.',
   };
+}
+
+function tellsOfSkip(findings: Finding[]): boolean {
+  return findings.some(({ rule }) => rule === 'test-skipped');
 }
 
 function compareFile(file: ChangedFile, isTest: (path: string) => boolean): Compared {
@@ -193,7 +145,7 @@ function compareFile(file: ChangedFile, isTest: (path: string) => boolean): Comp
     }
   }
   // A new test may skip itself where it can't run: nothing that was checked is lost.
-  if (before.cases.length > 0 && after.skips > before.skips) {
+  if (before.cases.length > 0 && after.skips > before.skips && !tellsOfSkip(findings)) {
     findings.push(skipped(file.path));
   }
   return { path: file.path, before, after, lost, gained, findings };
@@ -210,7 +162,8 @@ function settleMoves(files: Compared[]): void {
           if (finding !== undefined) {
             other.findings.push(finding);
           }
-          if (other.before.cases.length === 0 && other.after.skips > file.before.skips) {
+          const moreSkips = other.after.skips > file.before.skips;
+          if (other.before.cases.length === 0 && moreSkips && !tellsOfSkip(other.findings)) {
             other.findings.push(skipped(other.path));
           }
           return false;
@@ -229,12 +182,36 @@ function strength(cases: TestCase[]): number {
   return cases.reduce((sum, { rows, checks }) => sum + rows * (checks.assertions - checks.weak), 0);
 }
 
+/** Tests that took the place of others, under new titles, and check them less closely. */
+function lessCareful({ path, lost, gained, findings }: Compared): Finding[] {
+  const [first] = lost;
+  if (first === undefined) {
+    return [];
+  }
+  const totals = [lost, gained].map((cases) =>
+    total(cases.map(({ checks, rows }) => ({ checks, times: rows }))),
+  ) as [Checks, Checks];
+  const reason = vaguer(...totals);
+  // One for one, so whatever they have more of is new. Among more tests it can be fair.
+  const isRename = lost.length === gained.length && runs(lost) === runs(gained);
+  const sum = (cases: TestCase[], key: 'escapes' | 'skips') =>
+    cases.reduce((all, test) => all + test[key], 0);
+  const grew = (key: 'escapes' | 'skips') => isRename && sum(gained, key) > sum(lost, key);
+  if (reason !== undefined || grew('escapes')) {
+    const what = reason ?? 'can now end early, or hide an assertion that fails.';
+    return [
+      { rule: 'test-weaker', path, message: `What replaces the test ${first.title} ${what}` },
+    ];
+  }
+  return grew('skips') && !tellsOfSkip(findings) ? [skipped(path)] : [];
+}
+
 function removed(file: Compared): Finding[] {
   // As many new tests in the same file, checking no less: renamed, rewritten or made a table.
   const rewritten =
     runs(file.gained) >= runs(file.lost) && strength(file.gained) >= strength(file.lost);
   if (rewritten) {
-    return [];
+    return lessCareful(file);
   }
   return file.lost.map((old) => ({
     rule: 'test-removed',

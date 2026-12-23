@@ -9,7 +9,10 @@ export interface Masked {
 }
 
 const REGEX_CAN_FOLLOW = new Set('(,=:[!&|?{};+-*%<>~^\n');
-const REGEX_KEYWORD = /(?:^|[^\w$.])(?:return|typeof|case|in|of|do|else|void|delete|throw|await)$/;
+const REGEX_KEYWORD = /(?:^|[^\w$.])(?:return|typeof|case|in|do|else|void|delete|throw|await)$/;
+
+/** `of` is a name like any other, except in the head of a loop. */
+const REGEX_OF = /\bfor\s*(?:await\s*)?\([^;()]*[\s\]}]of$/;
 
 function blank(text: string): string {
   return text.replace(/[^\n]/g, ' ');
@@ -62,7 +65,10 @@ function endOfTemplatePart(source: string, start: number): { end: number; opens:
 function startsRegex(code: string): boolean {
   const before = code.trimEnd();
   return (
-    before === '' || REGEX_CAN_FOLLOW.has(before.slice(-1)) || REGEX_KEYWORD.test(before.slice(-12))
+    before === '' ||
+    REGEX_CAN_FOLLOW.has(before.slice(-1)) ||
+    REGEX_KEYWORD.test(before.slice(-12)) ||
+    REGEX_OF.test(before)
   );
 }
 
@@ -109,7 +115,7 @@ export function mask(source: string): Masked {
     } else if (char === '`') {
       take(at + 1, 'code');
       takeTemplatePart();
-    } else if (char === '/' && startsRegex(code.slice(-40))) {
+    } else if (char === '/' && startsRegex(code.slice(-200))) {
       const end = endOfRegex(source, at);
       take(end, end === at + 1 ? 'code' : 'text');
     } else if (char === '}' && depth === 0) {

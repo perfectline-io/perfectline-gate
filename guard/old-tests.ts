@@ -33,6 +33,7 @@ export function testsToRun(files: OldFile[]): string[] {
 export interface RunnerReport {
   testResults: {
     name: string;
+    status?: string;
     message?: string;
     assertionResults: { fullName: string; status: string; failureMessages?: string[] | null }[];
   }[];
@@ -40,8 +41,10 @@ export interface RunnerReport {
 
 export interface OldTestResult {
   passed: number;
+  /** Skipped by the old version itself, so they say nothing. */
+  skipped: number;
   failed: { path: string; test: string; reason: string }[];
-  /** Files that could not run at all, for example because what they import is gone. */
+  /** Files with an error outside their tests, for example because what they import is gone. */
   broken: { path: string; reason: string }[];
 }
 
@@ -49,13 +52,14 @@ function firstLine(text: string | undefined): string {
   return (text ?? '').trim().split('\n')[0] ?? '';
 }
 
-/** `folder` is where the tests ran; the runner's paths start with it. */
+/** `folder` is where the tests ran; the runner's paths start with it. `ended` is its exit code. */
 export function readReport(
   report: RunnerReport,
   folder: string,
   testPaths: string[],
+  ended: number | null,
 ): OldTestResult {
-  const result: OldTestResult = { passed: 0, failed: [], broken: [] };
+  const result: OldTestResult = { passed: 0, skipped: 0, failed: [], broken: [] };
   for (const path of testPaths) {
     const file = report.testResults.find(({ name }) => name === `${folder}/${path}`);
     if (file === undefined || file.assertionResults.length === 0) {
@@ -68,17 +72,37 @@ export function readReport(
         result.failed.push({ path, test: fullName, reason: firstLine(failureMessages?.[0]) });
       }
       result.passed += status === 'passed' ? 1 : 0;
+      result.skipped += status === 'passed' || status === 'failed' ? 0 : 1;
     }
+    // A hook around all tests can fail while each test passes.
+    const hasFailure = file.assertionResults.some(({ status }) => status === 'failed');
+    if (file.message || (file.status === 'failed' && !hasFailure)) {
+      const reason = firstLine(file.message) || 'Something outside its tests failed.';
+      result.broken.push({ path, reason });
+    }
+  }
+  if (ended !== 0 && !hasFailures(result)) {
+    const reason = 'It reported an error outside the tests: run `npm run old-tests` to see it.';
+    result.broken.push({ path: 'The test runner', reason });
   }
   return result;
 }
 
-export function describeOldTests({ passed, failed, broken }: OldTestResult): string {
-  if (failed.length === 0 && broken.length === 0) {
-    return `The old versions of the changed tests still pass (${passed}).`;
+export function hasFailures({ failed, broken }: OldTestResult): boolean {
+  return failed.length > 0 || broken.length > 0;
+}
+
+export function describeOldTests(result: OldTestResult): string {
+  const { passed, skipped, failed, broken } = result;
+  if (!hasFailures(result) && passed === 0) {
+    return `The old versions of the changed tests are all skipped (${skipped}), so they say nothing about the new code.`;
+  }
+  const also = skipped > 0 ? `, ${skipped} skipped` : '';
+  if (!hasFailures(result)) {
+    return `The old versions of the changed tests still pass (${passed}${also}).`;
   }
   const lines = [
-    `Old tests against the new code: ${passed} pass, ${failed.length} fail, ${broken.length} files can't run.`,
+    `Old tests against the new code: ${passed} pass, ${failed.length} fail, ${broken.length} files can't run${also}.`,
     'Is each of these a change you want, or does an edited test hide a bug?',
     ...failed.map(
       ({ path, test, reason }) => `  ${plain(path)}: ${plain(test)}\n    ${plain(reason)}`,

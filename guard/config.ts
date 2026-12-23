@@ -66,6 +66,10 @@ function compareThresholds(path: string, before: string, after: string): Finding
   const floors = [...now.matchAll(THRESHOLD)];
   return [...old.matchAll(THRESHOLD)].flatMap((match, index) => {
     const floor = floors[index]?.[3];
+    // Below zero it is the number of lines that may stay uncovered, not a percentage.
+    if (Number(floor) < 0 !== Number(match[3]) < 0) {
+      return [needsPerson(path, `The floor for ${match[1]} counts something else than before.`)];
+    }
     return Number(floor) < Number(match[3])
       ? [
           {
@@ -124,9 +128,30 @@ function levelOf(rule: unknown): number | undefined {
   return typeof level === 'string' ? LEVELS[level] : undefined;
 }
 
+function isLevel(value: unknown): boolean {
+  return typeof value === 'string' && value in LEVELS;
+}
+
+/** A whole group can have one level: `"security": "off"`. */
+function compareGroup(path: string, group: string, old: unknown, now: unknown): Finding[] {
+  if (same(old, now)) {
+    return [];
+  }
+  const [was, is] = [levelOf(old), levelOf(now)];
+  if ((is ?? 3) < (was ?? 3)) {
+    return [weakened(path, `The lint rules of ${group} are weaker or off.`)];
+  }
+  const isUnclear = is === undefined || (old !== undefined && was === undefined);
+  return isUnclear ? [needsPerson(path, `The lint rules of ${group} are set another way.`)] : [];
+}
+
 function compareBiomeRules(path: string, before: Json, after: Json): Finding[] {
   const findings: Finding[] = [];
   for (const group of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (isLevel(before[group]) || isLevel(after[group])) {
+      findings.push(...compareGroup(path, group, before[group], after[group]));
+      continue;
+    }
     const [old, now] = [asObject(before[group]), asObject(after[group])];
     for (const rule of new Set([...Object.keys(old), ...Object.keys(now)])) {
       const [was, is] = [levelOf(old[rule]), levelOf(now[rule])];
@@ -168,7 +193,8 @@ function compareBiome(path: string, before: Json, after: Json): Finding[] {
       ...left
     } = config;
     const { rules, enabled: _e, ...linter } = asObject(config.linter);
-    return [left, linter, asObject(rules).preset, asObject(rules).recommended];
+    const { includes: _n, ...files } = asObject(config.files);
+    return [left, linter, files, asObject(rules).preset, asObject(rules).recommended];
   };
   if (!same(rest(before), rest(after))) {
     findings.push(needsPerson(path, 'Overrides or other lint settings changed.'));

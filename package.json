@@ -1,5 +1,5 @@
 {
-  "name": "strict-precommit-typescript",
+  "name": "perfectline-gate",
   "version": "1.0.0",
   "private": true,
   "description": "A strict pre-commit gate for TypeScript repos: secrets scan, Biome, tsc, tests with a coverage floor, conventional commits, and a CI job that re-runs all of it.",

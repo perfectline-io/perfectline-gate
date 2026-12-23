@@ -160,7 +160,32 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 | `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked                                                                                                                                                                                                                                        |
 | `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes. The guard can't judge these, so a person has to                                                                                                                                                                                                 |
 
-**Switch it on.** Merge the workflow to your default branch first, because that is where it runs from. Then require the status `Gate guard` next to `Checks` in your branch rules.
+**Switch it on.**
+
+1. Merge the workflow to your default branch, because that is where it runs from.
+2. In a public repo, allow the event it runs on. GitHub [blocks `pull_request_target` in public repos by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target), because a workflow that runs a stranger's code with it is dangerous. The guard only reads the change. Without this step its run ends in "Startup failure" and there is no verdict. As an admin of the repo, with [`gh`](https://cli.github.com):
+
+   ```sh
+   gh api -X POST repos/OWNER/REPO/actions/policies --input - <<'JSON'
+   {
+     "name": "Gate guard",
+     "enforcement": "active",
+     "conditions": {
+       "workflow_path": { "include": [".github/workflows/gate-guard.yml"], "exclude": [] }
+     },
+     "rules": [
+       {
+         "type": "restrict_action_events",
+         "parameters": { "allowed_events": ["pull_request_target", "issue_comment"] }
+       }
+     ]
+   }
+   JSON
+   ```
+
+   It covers this one workflow, so the event stays blocked for any other. Private repos don't need it.
+
+3. Open a pull request and see the status `Gate guard` appear. Then require it next to `Checks` in your branch rules. Requiring it earlier holds up every merge.
 
 **Allow a change.** Somebody with write access comments `/allow` and the commit, for example `/allow 1a2b3c4d5e6f`; the failed status shows the exact line. It counts for that commit only, so a new push asks again. Edited comments don't count.
 

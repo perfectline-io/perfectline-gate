@@ -3,8 +3,8 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { compare } from './compare.ts';
-import { changedFiles, gitIn } from './git.ts';
+import { compareCommits } from './compare.ts';
+import { gitIn } from './git.ts';
 import { type Api, judge } from './pull-request.ts';
 import { describe } from './report.ts';
 import { parseSettings } from './settings.ts';
@@ -53,7 +53,7 @@ async function onGitHub(): Promise<void> {
 }
 
 function here(base = 'origin/main', head = 'HEAD'): void {
-  const findings = compare(changedFiles(git, base, head), config);
+  const findings = compareCommits(git, base, head, config);
   if (findings.length === 0) {
     say('The checks are as strict as before.');
     return;

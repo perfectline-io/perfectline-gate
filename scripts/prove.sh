@@ -15,8 +15,10 @@
 #   5. `npm run ci` passes on the clean history, and fails on a bad message,
 #      a secret and a type error committed with --no-verify; the commit check
 #      fails on a range that doesn't exist
-#   6. the gate guard finds a weakened test that every other check accepts, and
-#      the old tests show an expectation that was edited along with the code
+#   6. the gate guard finds what every other check accepts: a weakened test, a
+#      file that .gitignore hides from the linter and a lefthook-local.yml that
+#      switches the hooks off; and the old tests show an expectation that was
+#      edited along with the code
 #
 # Exits 0 only if every step went the way it should. The temp folder is
 # removed on exit, pass or fail. Set TMPDIR to put it somewhere else (the copy
@@ -348,6 +350,52 @@ if run npm run guard -- HEAD~1 HEAD; then
 else
   fail "an honest commit was stopped by the guard"
 fi
+
+echo "build/" >>.gitignore
+git add .gitignore
+git commit -q --no-verify -m "chore: ignore build"
+if run npm run guard -- HEAD~1 HEAD; then
+  pass "a harmless line in .gitignore passes the guard"
+else
+  fail "a harmless line in .gitignore was stopped by the guard"
+fi
+
+# guard_stops NAME TEXT: the newest commit is refused with TEXT, then taken back.
+guard_stops() {
+  if run npm run guard -- HEAD~1 HEAD; then
+    fail "the guard accepted $1"
+  elif ! grep -qF -- "$2" <<<"$out"; then
+    fail "the guard failed, but not over $1"
+  else
+    pass "the guard stops $1"
+  fi
+  git reset -q --hard HEAD~1
+}
+
+printf 'export const loose: any = 1;\n' >src/loose.ts
+echo "src/loose.ts" >>.gitignore
+git add -f .gitignore src/loose.ts
+git commit -q --no-verify -m "feat: add loose"
+if run npm run lint; then
+  pass "a file named in .gitignore gets past the linter"
+else
+  fail "the linter saw a file that .gitignore names"
+fi
+guard_stops "a file that .gitignore hides from the linter" "rule-weakened  src/loose.ts"
+
+printf 'pre-commit:\n  skip: true\ncommit-msg:\n  skip: true\n' >lefthook-local.yml
+git add lefthook-local.yml
+git commit -q --no-verify -m "chore: add local hooks"
+echo "Even more notes." >>README.md
+git add README.md
+if run git commit -m "not conventional"; then
+  pass "a lefthook-local.yml switches the hooks off"
+  git reset -q --hard HEAD~1
+else
+  fail "a lefthook-local.yml left the hooks on"
+  git reset -q --hard
+fi
+guard_stops "a lefthook-local.yml" "gate-changed  lefthook-local.yml"
 
 sed -i.bak "s/toBe('hello-world')/toBeDefined()/" src/slugify.test.ts
 rm -f src/slugify.test.ts.bak

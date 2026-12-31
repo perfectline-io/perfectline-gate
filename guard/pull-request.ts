@@ -1,8 +1,8 @@
 // Judges a pull request on GitHub and puts the verdict on its newest commit.
 
 import { approvers, type Comment } from './approval.ts';
-import { compare } from './compare.ts';
-import { changedFiles, type Git } from './git.ts';
+import { compareCommits } from './compare.ts';
+import type { Git } from './git.ts';
 import type { Finding, GuardConfig } from './types.ts';
 
 /** Calls GitHub's API for this repo: `api('GET', '/pulls/1')`. */
@@ -65,7 +65,7 @@ export async function judge(
   }
   const head = pull.head.sha;
   git('fetch', '--no-tags', '--quiet', 'origin', pull.base.sha, head);
-  const findings = compare(changedFiles(git, pull.base.sha, head), config);
+  const findings = compareCommits(git, pull.base.sha, head, config);
   const person = findings.length > 0 && (await allowedBy(api, number, head, config.agents));
   const amount = `${findings.length} ${findings.length === 1 ? 'change' : 'changes'}`;
   const verdict: Verdict =

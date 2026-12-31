@@ -9,12 +9,12 @@
 #      comment-only message, a real-shaped secret, a long token of no known
 #      provider, a .env file, a type error, a failing test, coverage under the
 #      floor (and `git commit -v` with a large diff and a good message still
-#      goes through); one listed harmless value goes through, and the gate
-#      guard asks a person about the list
+#      goes through); one harmless value goes through with an exception in
+#      .gitleaks.toml, and the gate guard asks a person about it
 #   4. a badly formatted file is fixed by the hook and committed formatted
 #   5. `npm run ci` passes on the clean history, and fails on a bad message,
 #      a secret and a type error committed with --no-verify; the commit check
-#      fails on a range that doesn't exist
+#      fails on a range that doesn't exist; the secrets scan passes its own tests
 #   6. the gate guard finds what every other check accepts: a weakened test, a
 #      file that .gitignore hides from the linter and a lefthook-local.yml that
 #      switches the hooks off; and the old tests show an expectation that was
@@ -22,7 +22,8 @@
 #
 # Exits 0 only if every step went the way it should. The temp folder is
 # removed on exit, pass or fail. Set TMPDIR to put it somewhere else (the copy
-# needs ~200 MB for node_modules).
+# needs ~200 MB for node_modules). What stays is Gitleaks, which the first scan
+# on a machine downloads to ~/.cache/gitleaks.
 #
 #   npm run prove            # or: bash scripts/prove.sh
 #   VERBOSE=1 npm run prove  # print each step's full output
@@ -203,6 +204,12 @@ git add src/upload.ts
 expect_blocked "long token of an unknown provider is blocked" "SECRET DETECTED in src/upload.ts" \
   "feat: add upload config"
 
+# Where Biome puts it when the line gets too long.
+printf "export const uploadToken =\n  '%s';\n" "$long_token" >src/upload.ts
+git add src/upload.ts
+expect_blocked "long token on the line after its name is blocked" "SECRET DETECTED in src/upload.ts" \
+  "feat: add upload config"
+
 echo "EXAMPLE_API_KEY=not-a-real-value" >.env
 git add -f .env
 expect_blocked ".env file is blocked" "ENV FILE STAGED: .env" "chore: add env"
@@ -235,57 +242,40 @@ expect_blocked "coverage under the floor is blocked" 'does not meet "src/**" thr
 
 echo ""
 echo "One harmless value can be let through, and only by a person"
-allowed=scripts/hooks/allowed-values.txt
 model_hash="$(printf '0a1b%.0s' {1..10})"
 printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
 git add model.json
-expect_blocked "a model's commit hash is blocked while it isn't listed" "SECRET DETECTED in model.json" \
-  "feat: pin the model"
+expect_blocked "a model's commit hash is blocked while it has no exception" \
+  "SECRET DETECTED in model.json" "feat: pin the model"
 
-printf '%s # commit of the model\n' "$model_hash" >>"$allowed"
-printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
-git add model.json
-expect_blocked "a list that isn't staged lets nothing through" "SECRET DETECTED in model.json" \
-  "feat: pin the model"
+cat >>.gitleaks.toml <<EOF
 
-printf '%s # commit of the model\n' "$model_hash" >>"$allowed"
+[[allowlists]]
+description = "The commit of the model"
+targetRules = ["long-value-beside-a-secret-word"]
+condition = "AND"
+paths = ['''(?:^|/)model\.json\$''']
+regexes = ['''^$model_hash\$''']
+EOF
 printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
-git add model.json "$allowed"
+git add model.json .gitleaks.toml
 if run git commit -m "feat: pin the model"; then
-  pass "the hash is accepted once its exact value is listed"
+  pass "the hash is accepted with an exception for its rule, file and exact value"
   if run npm run guard -- HEAD~1 HEAD; then
-    fail "the guard accepted a new value on the list"
-  elif ! grep -qF -- "$allowed" <<<"$out"; then
-    fail "the guard failed, but not over the list"
+    fail "the guard accepted a new exception"
+  elif ! grep -qF -- ".gitleaks.toml" <<<"$out"; then
+    fail "the guard failed, but not over the exception"
   else
-    pass "the guard asks a person about the list"
+    pass "the guard asks a person about the exception"
   fi
 else
-  fail "a listed value was blocked"
+  fail "a value with an exception was blocked"
 fi
 
 printf '{ "tokenizer": "%s", "token": "%s" }\n' "$model_hash" "$long_token" >model.json
 git add model.json
-expect_blocked "another value beside the listed one is blocked" "SECRET DETECTED in model.json" \
-  "feat: add a token"
-
-printf '{ "tokenizer": "%s0" }\n' "$model_hash" >model.json
-git add model.json
-expect_blocked "a longer value that starts with the listed one is blocked" \
-  "SECRET DETECTED in model.json" "feat: pin another model"
-
-# Listed or not, a provider's prefix is enough. Only src/pay.ts is asked about:
-# the list itself is refused too, which would hide a miss.
-pay_key="sk_live_$(printf 'Zx9q%.0s' {1..8})"
-printf '%s\n' "$pay_key" >>"$allowed"
-printf "export const payKey = '%s';\n" "$pay_key" >src/pay.ts
-git add src/pay.ts "$allowed"
-expect_blocked "a key with a provider's prefix is blocked, listed or not" \
-  "SECRET DETECTED in src/pay.ts" "feat: add pay config"
-
-echo '[a-z0-9]*' >>"$allowed"
-git add "$allowed"
-expect_blocked "a pattern on the list is refused" "NOT ONE EXACT VALUE: $allowed" "chore: allow more"
+expect_blocked "another token in the file with the exception is blocked" \
+  "SECRET DETECTED in model.json" "feat: add a token"
 
 echo ""
 echo "Formatting is fixed, not just reported"
@@ -310,7 +300,7 @@ fi
 echo ""
 echo "CI commands catch what --no-verify let through"
 if run npm run ci; then
-  pass "npm run ci passes on the good history, the listed value included"
+  pass "npm run ci passes on the good history, the excepted value included"
 else
   fail "npm run ci fails on the good history"
 fi
@@ -321,6 +311,12 @@ elif ! grep -qF -- "Can't list the commits in 'nosuch..HEAD'" <<<"$out"; then
   fail "check:commits failed on a missing range, but without saying why"
 else
   pass "check:commits fails on a range that doesn't exist (e.g. a shallow CI checkout)"
+fi
+
+if run npm run test:secrets; then
+  pass "npm run test:secrets passes: the secrets scan against its own tests"
+else
+  fail "npm run test:secrets fails"
 fi
 
 echo "More notes." >>README.md

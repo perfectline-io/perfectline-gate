@@ -253,6 +253,11 @@ describe('weakened checks are found', () => {
       'gate-changed',
       [{ path, before: null, after: 'pre-commit:\n  skip: true\n' }],
     ]),
+    [
+      'the secrets scan gets an exception',
+      'gate-changed',
+      [{ path: '.gitleaks.toml', before: 'a', after: 'a\n[[allowlists]]\n' }],
+    ],
     ...['.ignore', 'src/.ignore'].map((path): [string, string, ChangedFile[]] => [
       `${path} hides files from the linter`,
       'gate-changed',

@@ -1,10 +1,13 @@
 import { defineConfig } from 'vitest/config';
 
 // `mode` is 'ratchet' under `npm run coverage:ratchet` (vitest --mode ratchet).
+// It is 'secrets' under `npm run test:secrets`, the slow tests of the secrets scan.
 // A CLI flag rather than an env var so the script runs in any shell, cmd.exe too.
 export default defineConfig(({ mode }) => ({
   test: {
-    include: ['{src,guard}/**/*.test.ts'],
+    include: mode === 'secrets' ? ['scripts/**/*.test.ts'] : ['{src,guard}/**/*.test.ts'],
+    // The first scan on a machine downloads Gitleaks.
+    testTimeout: mode === 'secrets' ? 60_000 : 5_000,
     coverage: {
       provider: 'v8',
       // text-summary for the hook output; json (coverage/coverage-final.json)

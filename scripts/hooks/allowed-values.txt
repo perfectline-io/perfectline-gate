@@ -1,0 +1,4 @@
+# Harmless values that the secrets scan takes for a token, such as the commit hash of a model.
+# One exact value a line, 40 characters or more, then # and what it is. No patterns, no file names.
+# A key with a provider's prefix is always refused, also when it is listed here.
+# A pull request that changes this file needs a person's /allow. Look at each value first: a real token doesn't belong here.

@@ -2,7 +2,7 @@
 
 A strict pre-commit gate for TypeScript repos. Every commit has to pass:
 
-1. a **secrets scan** of what's staged (real-shaped API keys, private keys, `.env` files)
+1. a **secrets scan** of what's staged (real-shaped API keys, long tokens of any provider, private keys, `.env` files)
 2. **Biome** format and lint, with autofix: fixable problems are fixed and re-staged, the rest block
 3. **`tsc --noEmit`** on the whole project, with strict flags on
 4. **unit tests** (vitest) with an **enforced coverage floor**
@@ -45,7 +45,12 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | a commit message that is only `#` comments                               | blocked by `conventional-commit`              |
 | `git commit -v` of a 30,000-line file, good message                      | accepted                                      |
 | a file holding a fake AWS key                                            | blocked by `secrets`                          |
+| a 40-character token of no known provider                                | blocked by `secrets`                          |
 | a staged `.env`                                                          | blocked by `secrets`                          |
+| a model's commit hash named `tokenizer`                                  | blocked by `secrets`                          |
+| the same hash, listed in `allowed-values.txt`                            | accepted, and `npm run guard` asks a person   |
+| another token, a longer value or a Stripe key beside that list           | blocked by `secrets`                          |
+| a pattern on that list                                                   | blocked by `secrets`                          |
 | `const x: number = '-'`                                                  | blocked by `typecheck`                        |
 | a test changed to fail                                                   | blocked by `test`                             |
 | a new file with no tests                                                 | blocked by `test` (coverage under the floor)  |
@@ -79,14 +84,12 @@ parallel.
 | `test`            | `npm run test:coverage` (`vitest run --coverage`)     | the whole project  | yes                       |
 | `file-size`       | `scripts/hooks/check-file-size.sh` (300 lines)        | staged files       | no, warns                 |
 
-**Secrets.** `check-secrets.sh` reads the staged blob (`git show :path`), not the file on disk: a key
-you staged and then deleted from your editor is still in the commit. It looks for real-shaped tokens
-only (provider prefix plus realistic length): Anthropic, OpenAI, Stripe, AWS access key IDs, GitHub,
-Slack, Google, Resend, npm, and PEM private keys. Placeholders like `sk_test_123` in docs pass. It
-blocks `.env` and `.env.*` by name, whatever they contain, and allows `.env.example`. On a hit it prints
-the file, pattern and line numbers, never the match, so the key doesn't end up in your scrollback or CI
-logs. Add patterns for your own vendors to `PATTERNS`. It's a fast first line, not a full scanner: for
-a deeper scan, add a tool such as gitleaks or trufflehog in CI as well.
+**Secrets.** `check-secrets.sh` reads the staged blob (`git show :path`), not the file on disk: a key you staged and then deleted from your editor is still in the commit. It looks for two things:
+
+- **Tokens with a provider's prefix** and a realistic length: Anthropic, OpenAI, Stripe, AWS access key IDs, GitHub, Slack, Google, Resend, npm, and PEM private keys.
+- **Long values of any provider**: 40 or more letters, digits, `_` or `-`, in quotes or right after an equals sign, at most 30 characters after the word token, secret or key on the same line. It doesn't see values with a dot, slash or plus sign in them, or a value without quotes after a colon, as in YAML.
+
+Placeholders like `sk_test_123` in docs pass. It blocks `.env` and `.env.*` by name, whatever they contain, and allows `.env.example`. On a hit it prints the file, pattern and line numbers, never the match, so the key doesn't end up in your scrollback or CI logs. Add patterns for your own vendors to `PATTERNS`. It's a fast first line, not a full scanner: for a deeper scan, add a tool such as gitleaks or trufflehog in CI as well.
 
 **Format and lint.** Biome formats and lints in one pass. `biome.json` uses the recommended rules plus
 a few strict ones: no unused imports or variables, no `any`, no non-null assertions, `import type` for
@@ -259,6 +262,23 @@ LEFTHOOK=0 git commit …                       # skip all hooks
 
 CI still runs everything, so a skipped job only moves the failure to the PR.
 
+### Let one harmless long value through
+
+The check on long values can stop something that is no secret, such as the commit hash of a model next to the word tokenizer. Skipping the hook doesn't help, because CI finds it again. List the value instead:
+
+1. Add it to `scripts/hooks/allowed-values.txt`, one exact value a line, with a comment that says what it is:
+
+   ```
+   <the 40-character hash>  # commit of the tokenizer we pin
+   ```
+
+2. Stage that file together with the file that holds the value. The hook and CI read the list from the commit, so both let it through.
+3. `Gate guard` fails on the pull request, because the list is one of the protected files. A person looks at the value and comments `/allow` with the commit, as under [The gate guard](#the-gate-guard). An agent can propose a value, but once `Gate guard` is required in your branch rules it can't merge one on its own.
+
+The list takes whole values only: no patterns and no file names. A line that isn't one stops the scan. Any other value is still checked, also on the same line. A key with a provider's prefix is always refused, listed or not.
+
+If your repo has its own `guard.config.json`, check that `protected` covers `scripts/hooks/**`. Without that, anybody can add to the list.
+
 ## Everyday notes
 
 - **A file you haven't staged can still block a commit.** `tsc` and the tests read the working tree, so
@@ -291,6 +311,7 @@ with `--no-verify` until people forget it exists.**
      going down, not a target the first commit has to hit.
    - Formatter: if it would reformat most files, do that as one commit of its own and put its SHA in
      `.git-blame-ignore-revs`, so `git blame` skips it.
+   - Secrets: `npm run check:secrets` reads every tracked file. Rotate what is real; list long values that are harmless in `scripts/hooks/allowed-values.txt`.
    - Commit messages: `npm run check:commits` checks only what's new against `origin/main`, so old
      history doesn't fail. If your team doesn't use Conventional Commits, agree on it first, or edit
      `TYPES` and the pattern in `check-commit-msg.sh` to match what you do use.
@@ -357,6 +378,7 @@ guard/                          what the guard looks for, and the old tests, wit
 guard.config.json               which files it protects, and whose approval counts
 lefthook.yml                    the hooks
 scripts/hooks/check-secrets.sh  secrets scan (staged blobs; CI passes it every tracked file)
+scripts/hooks/allowed-values.txt    harmless long values the secrets scan lets through
 scripts/hooks/check-commit-msg.sh   one commit message, or --text for a PR title
 scripts/hooks/check-commits.sh  every commit message in a range (CI and npm run ci)
 scripts/hooks/check-file-size.sh    soft warning for long files

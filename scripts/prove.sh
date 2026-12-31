@@ -6,9 +6,11 @@
 #      hooks
 #   2. a good first commit is accepted
 #   3. each gate blocks the commit it exists for: a bad commit message, a
-#      comment-only message, a real-shaped secret, a .env file, a type error,
-#      a failing test, coverage under the floor (and `git commit -v` with a
-#      large diff and a good message still goes through)
+#      comment-only message, a real-shaped secret, a long token of no known
+#      provider, a .env file, a type error, a failing test, coverage under the
+#      floor (and `git commit -v` with a large diff and a good message still
+#      goes through); one listed harmless value goes through, and the gate
+#      guard asks a person about the list
 #   4. a badly formatted file is fixed by the hook and committed formatted
 #   5. `npm run ci` passes on the clean history, and fails on a bad message,
 #      a secret and a type error committed with --no-verify; the commit check
@@ -192,6 +194,13 @@ printf "export const awsAccessKeyId = '%s';\n" "$fake_key" >src/aws.ts
 git add src/aws.ts
 expect_blocked "fake AWS key is blocked" "SECRET DETECTED in src/aws.ts" "feat: add aws config"
 
+# 40 characters and no provider's prefix, made here for the same reason.
+long_token="$(printf 'Zx9%.0s' {1..13})Q"
+printf "export const uploadToken = '%s';\n" "$long_token" >src/upload.ts
+git add src/upload.ts
+expect_blocked "long token of an unknown provider is blocked" "SECRET DETECTED in src/upload.ts" \
+  "feat: add upload config"
+
 echo "EXAMPLE_API_KEY=not-a-real-value" >.env
 git add -f .env
 expect_blocked ".env file is blocked" "ENV FILE STAGED: .env" "chore: add env"
@@ -223,6 +232,60 @@ git add src/untested.ts
 expect_blocked "coverage under the floor is blocked" 'does not meet "src/**" threshold' "feat: add clamp"
 
 echo ""
+echo "One harmless value can be let through, and only by a person"
+allowed=scripts/hooks/allowed-values.txt
+model_hash="$(printf '0a1b%.0s' {1..10})"
+printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
+git add model.json
+expect_blocked "a model's commit hash is blocked while it isn't listed" "SECRET DETECTED in model.json" \
+  "feat: pin the model"
+
+printf '%s # commit of the model\n' "$model_hash" >>"$allowed"
+printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
+git add model.json
+expect_blocked "a list that isn't staged lets nothing through" "SECRET DETECTED in model.json" \
+  "feat: pin the model"
+
+printf '%s # commit of the model\n' "$model_hash" >>"$allowed"
+printf '{ "tokenizer": "%s" }\n' "$model_hash" >model.json
+git add model.json "$allowed"
+if run git commit -m "feat: pin the model"; then
+  pass "the hash is accepted once its exact value is listed"
+  if run npm run guard -- HEAD~1 HEAD; then
+    fail "the guard accepted a new value on the list"
+  elif ! grep -qF -- "$allowed" <<<"$out"; then
+    fail "the guard failed, but not over the list"
+  else
+    pass "the guard asks a person about the list"
+  fi
+else
+  fail "a listed value was blocked"
+fi
+
+printf '{ "tokenizer": "%s", "token": "%s" }\n' "$model_hash" "$long_token" >model.json
+git add model.json
+expect_blocked "another value beside the listed one is blocked" "SECRET DETECTED in model.json" \
+  "feat: add a token"
+
+printf '{ "tokenizer": "%s0" }\n' "$model_hash" >model.json
+git add model.json
+expect_blocked "a longer value that starts with the listed one is blocked" \
+  "SECRET DETECTED in model.json" "feat: pin another model"
+
+# Listed or not, a provider's prefix is enough. Only src/pay.ts is asked about:
+# the list itself is refused too, which would hide a miss.
+pay_key="sk_live_$(printf 'Zx9q%.0s' {1..8})"
+printf '%s\n' "$pay_key" >>"$allowed"
+printf "export const payKey = '%s';\n" "$pay_key" >src/pay.ts
+git add src/pay.ts "$allowed"
+expect_blocked "a key with a provider's prefix is blocked, listed or not" \
+  "SECRET DETECTED in src/pay.ts" "feat: add pay config"
+
+echo '[a-z0-9]*' >>"$allowed"
+git add "$allowed"
+expect_blocked "a pattern on the list is refused" "NOT ONE EXACT VALUE: $allowed" "chore: allow more"
+
+echo ""
 echo "Formatting is fixed, not just reported"
 cat >>src/slugify.ts <<'EOF'
 
@@ -245,7 +308,7 @@ fi
 echo ""
 echo "CI commands catch what --no-verify let through"
 if run npm run ci; then
-  pass "npm run ci passes on the good history"
+  pass "npm run ci passes on the good history, the listed value included"
 else
   fail "npm run ci fails on the good history"
 fi
@@ -267,6 +330,11 @@ printf "export const awsAccessKeyId = '%s';\n" "$fake_key" >src/aws.ts
 git add src/aws.ts
 git commit -q --no-verify -m "feat: add aws config"
 expect_ci_fails "--no-verify secret fails npm run ci" "SECRET DETECTED in src/aws.ts"
+
+printf "export const uploadToken = '%s';\n" "$long_token" >src/upload.ts
+git add src/upload.ts
+git commit -q --no-verify -m "feat: add upload config"
+expect_ci_fails "--no-verify long token fails npm run ci" "SECRET DETECTED in src/upload.ts"
 
 printf "export const n: number = 'not a number';\n" >src/broken.ts
 git add src/broken.ts

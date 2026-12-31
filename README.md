@@ -333,7 +333,7 @@ Then its `check-secrets.sh` is older than the scan with Gitleaks. To update it:
 
 ## Adapting it to an existing repo
 
-Copy `lefthook.yml`, `scripts/hooks/`, `.gitleaks.toml`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts named in step 2, then adapt as below. If the repo already has a `.gitleaks.toml`, merge our rules into it.
+Copy `lefthook.yml`, `scripts/hooks/`, `.gitleaks.toml`, `guard/`, `guard.config.json`, `tsconfig.build.json`, the three files in `.github/workflows/` and the `package.json` scripts named in step 2, then adapt as below. If the repo already has a `.gitleaks.toml`, merge our rules into it.
 
 Leave out the scripts `prove`, `coverage:ratchet` and `test:secrets`: they need more than these files. To have the tests of the secrets scan too, take `test:secrets`, `scripts/check-secrets.test.ts` and the two lines with `mode === 'secrets'` in `vitest.config.ts`. They need Vitest, Biome and the example at the end of our `.gitleaks.toml`. Without the test file or those lines, `test:secrets` fails with "No test files found".
 
@@ -345,6 +345,8 @@ with `--no-verify` until people forget it exists.**
 2. **Scripts**: add `prepare`, `typecheck`, `test:coverage`, `lint`, `check:secrets`, `check:commits`, `guard`, `old-tests`, `build`
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
+   - `build` runs `tsc -p tsconfig.build.json`, and that file extends your `tsconfig.json`. Its `rootDir` and `include` name `src`: if your source folder has another name, change both. If you already have a `build` script, keep it and leave this file out.
+   - If your repo has nothing to build, leave out `tsconfig.build.json` and the script `build`, take `&& npm run build` out of the script `ci`, and delete the `Build` step from `.github/workflows/ci.yml`.
 3. **Run each check on the whole repo** and fix or loosen until it passes:
    - `tsc`: `guard/` imports its own files as `.ts`. If your `tsconfig.json` includes that folder, set `rewriteRelativeImportExtensions` there, or `allowImportingTsExtensions` when `tsc` never writes files; without one of them it stops with TS5097.
    - `tsc`: enable each strict flag from `tsconfig.json` that passes today, and keep a list of the rest

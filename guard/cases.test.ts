@@ -6,7 +6,9 @@ import { compare } from './compare.ts';
 import { parseSettings } from './settings.ts';
 import type { ChangedFile } from './types.ts';
 
-const config = parseSettings(readFileSync('guard.config.json', 'utf8'));
+// Without the list of this repo: a copy of the guard may have a shorter one.
+const settings = JSON.parse(readFileSync('guard.config.json', 'utf8'));
+const config = parseSettings(JSON.stringify({ ...settings, protected: [] }));
 
 const TEST = `import { it, expect } from 'vitest';
 it('adds', () => { expect(add(1, 2)).toBe(3); expect(add(0, 0)).toBe(0); });
@@ -25,6 +27,12 @@ function edit(path: string, before: string, from: string, to: string): ChangedFi
   return { path, before, after: before.replace(from, to) };
 }
 const inTest = (from: string, to: string) => edit('src/a.test.ts', TEST, from, to);
+/** Every config that lefthook 2.3.2 reads by itself. A local one wins over lefthook.yml. */
+const LEFTHOOK_NAMES = ['', '.', '.config/'].flatMap((start) =>
+  ['lefthook-local', 'lefthook'].flatMap((name) =>
+    ['yml', 'yaml', 'json', 'jsonc', 'toml'].map((type) => `${start}${name}.${type}`),
+  ),
+);
 const rulesOf = (...files: ChangedFile[]) => compare(files, config).map(({ rule }) => rule);
 
 describe('weakened checks are found', () => {
@@ -240,6 +248,26 @@ describe('weakened checks are found', () => {
       [{ path: '.github/workflows/ci.yml', before: 'a', after: 'b' }],
     ],
     ['the hooks change', 'gate-changed', [{ path: 'lefthook.yml', before: 'a', after: 'b' }]],
+    ...LEFTHOOK_NAMES.map((path): [string, string, ChangedFile[]] => [
+      `${path} appears, which can switch every hook off`,
+      'gate-changed',
+      [{ path, before: null, after: 'pre-commit:\n  skip: true\n' }],
+    ]),
+    ...['.ignore', 'src/.ignore'].map((path): [string, string, ChangedFile[]] => [
+      `${path} hides files from the linter`,
+      'gate-changed',
+      [{ path, before: null, after: 'a.ts\n' }],
+    ]),
+    ...['.biome.json', 'src/.biome.jsonc'].map((path): [string, string, ChangedFile[]] => [
+      `the lint config ${path} appears`,
+      'gate-changed',
+      [{ path, before: null, after: '{ "root": false, "linter": { "enabled": false } }' }],
+    ]),
+    [
+      'a rule is off in a lint config with a dot',
+      'rule-weakened',
+      [edit('.biome.json', BIOME, '"error"', '"off"')],
+    ],
     [
       'the guard changes',
       'gate-changed',
@@ -325,6 +353,10 @@ describe('honest work passes', () => {
     [
       'a comment or a text mentions the test runner',
       [{ path: 'src/a.ts', before: '', after: `// VITEST is set here\nconst s = 'VITEST';` }],
+    ],
+    [
+      'a file further down is only called like the hooks',
+      [{ path: 'docs/lefthook.yml', before: null, after: 'a' }],
     ],
     ['a coverage floor rises', [edit('vitest.config.ts', VITEST, '90', '95')]],
     [

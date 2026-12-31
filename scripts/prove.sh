@@ -4,7 +4,9 @@
 #   1. copy the repo (tracked and untracked files, minus .gitignore'd ones)
 #      to a temp folder, `git init` it and run `npm ci`, which installs the
 #      hooks
-#   2. a good first commit is accepted
+#   2. a good first commit is accepted, and so are `git commit -a` and a commit
+#      from a worktree with a test that runs git, which leaves the repository's
+#      settings and its main branch alone
 #   3. each gate blocks the commit it exists for: a bad commit message, a
 #      comment-only message, a real-shaped secret, a long token of no known
 #      provider, a .env file, a type error, a failing test, coverage under the
@@ -22,7 +24,7 @@
 #
 # Exits 0 only if every step went the way it should. The temp folder is
 # removed on exit, pass or fail. Set TMPDIR to put it somewhere else (the copy
-# needs ~200 MB for node_modules). What stays is Gitleaks, which the first scan
+# needs ~400 MB, for node_modules twice). What stays is Gitleaks, which the first scan
 # on a machine downloads to ~/.cache/gitleaks.
 #
 #   npm run prove            # or: bash scripts/prove.sh
@@ -35,8 +37,9 @@ trap 'rm -rf "$work"' EXIT
 
 # Make the run independent of the caller's environment: no skipped hooks, no
 # global git config (a global core.hooksPath would hide lefthook's hooks, and
-# commit signing would prompt).
-unset LEFTHOOK LEFTHOOK_EXCLUDE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+# commit signing would prompt), and nothing that git hands to a hook or an alias.
+# shellcheck disable=SC2046 # one name per word
+unset LEFTHOOK LEFTHOOK_EXCLUDE $(git rev-parse --local-env-vars)
 # Node would otherwise leave a compile cache in TMPDIR after the cleanup.
 export GIT_CONFIG_GLOBAL="$work/gitconfig" GIT_CONFIG_NOSYSTEM=1 NO_COLOR=1
 export NODE_DISABLE_COMPILE_CACHE=1
@@ -164,6 +167,58 @@ else
   fail "git commit -a was blocked"
 fi
 reset_tree
+
+# In a commit from a worktree git hands the hooks GIT_DIR, and git obeys that
+# before the current folder. A test that runs git in a temp folder then writes to
+# this repository, unless the hook clears git's variables first. Gate's own tests
+# clear them themselves, so this one, which doesn't, is needed to notice.
+git worktree add -q -b from-worktree "$work/tree"
+cd "$work/tree"
+if ! run npm ci --no-audit --no-fund; then
+  fail "npm ci in a worktree"
+  exit 1
+fi
+cat >src/uses-git.test.ts <<'EOF'
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+
+it('runs git in a folder of its own', () => {
+  const cwd = realpathSync(mkdtempSync(join(process.env.PROOF_DIR ?? '', 'own-')));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.name', 'From a test');
+  expect(git('rev-parse', '--absolute-git-dir').trim()).toBe(join(cwd, '.git'));
+});
+EOF
+git add src/uses-git.test.ts
+
+# The settings of the repository, and the commit its main branch is on.
+repo_state() {
+  git -C "$work/repo" config --local --list
+  echo "main is at $(git -C "$work/repo" rev-parse main)"
+}
+failed_before=$failed
+repo_state >"$work/state-before"
+if run env PROOF_DIR="$work" git commit -m "test: use git"; then
+  pass "a commit from a worktree is accepted"
+else
+  fail "a commit from a worktree was blocked"
+fi
+repo_state >"$work/state-after"
+if run diff "$work/state-before" "$work/state-after"; then
+  pass "it leaves the repository's settings and its main branch alone"
+else
+  fail "a commit from a worktree changed the repository's settings or its main branch"
+fi
+cd "$work/repo"
+if [ "$failed" -ne "$failed_before" ]; then
+  echo "Nothing after this can be checked: the tests may have changed the copy's settings."
+  exit 1
+fi
+git worktree remove --force "$work/tree"
+git branch -q -D from-worktree
 
 echo ""
 echo "Each gate blocks a bad commit"

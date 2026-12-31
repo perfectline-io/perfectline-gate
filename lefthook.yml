@@ -44,9 +44,11 @@ pre-commit:
             glob: "*.{ts,tsx,mts,cts,json,jsonc}"
             run: npm run --silent typecheck
 
+          # Git tells its hooks which repository they are in. Without the unset, a
+          # test that runs git in a folder of its own would write to this one.
           - name: test
             glob: "*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,json}"
-            run: npm run --silent test:coverage
+            run: unset $(git rev-parse --local-env-vars); npm run --silent test:coverage
 
           # Warns, never blocks.
           - name: file-size

@@ -41,6 +41,7 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | ----------------------------------------------------------------------- | --------------------------------------------- |
 | a good first commit                                                     | accepted                                      |
 | `git commit -a` with a good change                                      | accepted                                      |
+| a commit from a worktree, with a test that runs git                     | accepted, the repository's settings unchanged |
 | commit message `updated stuff`                                          | blocked by `conventional-commit`              |
 | a commit message that is only `#` comments                              | blocked by `conventional-commit`              |
 | `git commit -v` of a 30,000-line file, good message                     | accepted                                      |
@@ -68,7 +69,7 @@ To start your own project from it, replace `src/` with your code, rename the pac
 Each blocked step also checks that the _right_ gate blocked it, by looking for that gate's message. The
 script prints PASS/FAIL per step, exits 0 only if every step went as expected, and removes its temp
 folder on exit, pass or fail. `VERBOSE=1 npm run prove` prints each step's full output. The copy needs
-about 200 MB for `node_modules`; set `TMPDIR` to put it elsewhere. Gitleaks, about 8 MB to download, stays in `~/.cache/gitleaks`.
+about 400 MB, for `node_modules` twice; set `TMPDIR` to put it elsewhere. Gitleaks, about 8 MB to download, stays in `~/.cache/gitleaks`.
 
 ## The checks
 
@@ -118,6 +119,8 @@ must still compile. `tsconfig.json` turns on `strict` plus `noUncheckedIndexedAc
 statements, 85% branches. `coverage.include` is `src/**`, so a new file with no test at all counts, at
 0%, and pulls the total down. That's what blocks "add code, skip the test". A miss reads
 `ERROR: Coverage for lines (72.22%) does not meet global threshold (90%)`.
+
+**Tests that run git.** Git tells its hooks which repository they are in, through variables such as `GIT_DIR`, and git obeys those before the current folder. In a commit from a worktree, a test that runs `git init` or `git config` in a temp folder would therefore change the settings of your own repository. That is why the `test` job starts with `unset $(git rev-parse --local-env-vars);`. Keep it when you change the command or move the job to `pre-push`. If your copy is older, put it in front of the command of the `test` job in `lefthook.yml`.
 
 **File size.** A nudge to split a file that has grown past 300 lines (`MAX_FILE_LINES`). Never blocks.
 
@@ -410,7 +413,8 @@ it's set git never reads the hooks lefthook installs. Run `git config --unset co
 ### Monorepos
 
 Put `typecheck` and `test:coverage` in each package with its own thresholds. With turbo, replace the
-`typecheck` and `test` jobs with one job running `npx turbo run typecheck test:coverage --affected`,
+`typecheck` and `test` jobs with one job running
+`unset $(git rev-parse --local-env-vars); npx turbo run typecheck test:coverage --affected`,
 which checks the changed packages and everything that depends on them.
 
 ## Files

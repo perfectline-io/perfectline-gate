@@ -53,6 +53,9 @@ To start your own project from it, replace `src/` with your code, rename the pac
 | `npm run ci` on the good history                                         | passes                                        |
 | `npm run check:commits -- nosuch..HEAD`                                  | fails (a range git can't resolve)             |
 | a bad message, a secret, a type error, each committed with `--no-verify` | `npm run ci` fails on each                    |
+| a harmless new line in `.gitignore`                                      | `npm run guard` accepts it                    |
+| a committed file that a new line in `.gitignore` names                   | the linter skips it, `npm run guard` doesn't  |
+| a `lefthook-local.yml` that skips everything                             | the hooks are off, `npm run guard` refuses it |
 | a test's exact assertion replaced by `toBeDefined()`                     | the hooks accept it, `npm run guard` doesn't  |
 | an expected value edited along with the code                             | `npm run old-tests` reports it, and exits 0   |
 
@@ -158,8 +161,8 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 | `suppression-added` | `@ts-ignore`, `@ts-expect-error`, `biome-ignore`, `eslint-disable`, `v8 ignore`, and outside tests a cast with `as unknown as` or `as any`                                                                                                                                                                          |
 | `test-only-path`    | code that asks whether a test is running, with `process.env.VITEST` for example                                                                                                                                                                                                                                     |
 | `threshold-lowered` | a coverage floor goes down (going up is fine)                                                                                                                                                                                                                                                                       |
-| `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked                                                                                                                                                                                                                                        |
-| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes. The guard can't judge these, so a person has to                                                                                                                                                                                                 |
+| `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked, also because a `.gitignore` names a file that git keeps                                                                                                                                                                               |
+| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes, or a `lefthook-local.yml` or an `.ignore` appears. The guard can't judge these, so a person has to                                                                                                                                              |
 
 **Switch it on.**
 
@@ -193,6 +196,12 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 **See it before you push:** `npm run guard`, or `npm run guard -- main my-branch`.
 
 **Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
+
+**`.gitignore`:** Biome and Prettier skip what it names, also when git keeps the file. So the guard asks git which files of the repo are hidden that weren't before, and stops the pull request for those. A new line that hides nothing, such as a build folder, needs nobody. Adding a file that an old line already hides does. A new line with `{a,b}`, a backslash, a tab, `//`, a letter outside English or unusual brackets always needs a person, because git and Biome read some of these differently.
+
+**`lefthook-local.yml`** and its other names (`.lefthook-local.toml`, `.config/lefthook-local.json` and so on) belong on one machine: name yours in `.git/info/exclude`. Committed, it can switch off the hooks of everybody who pulls it.
+
+**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, it is older than this: copy `guard/` again, or add these to `protected`: `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore` and `**/.biome.json*`. With `**/.gitignore` in that list, every change to one needs a person.
 
 ### The old tests, against the new code
 

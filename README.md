@@ -189,7 +189,7 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
    It covers this one workflow, so the event stays blocked for any other. Private repos don't need it.
 
-3. Open a pull request and see the status `Gate guard` appear. Then require it next to `Checks` in your branch rules. Requiring it earlier holds up every merge.
+3. Open a pull request and see the status `Gate guard` appear. Then require it next to `Checks` in your branch rules. Switch on "Require branches to be up to date before merging" there too, or two pull requests can pass one by one and weaken a check together. Requiring it earlier holds up every merge.
 
 **Allow a change.** Somebody with write access comments `/allow` and the commit, for example `/allow 1a2b3c4d5e6f`; the failed status shows the exact line. It counts for that commit only, so a new push asks again. Edited comments don't count.
 
@@ -197,7 +197,12 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
 **Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
 
-**`.gitignore`:** Biome and Prettier skip what it names, also when git keeps the file. So the guard asks git which files of the repo are hidden that weren't before, and stops the pull request for those. A new line that hides nothing, such as a build folder, needs nobody. Adding a file that an old line already hides does. A new line with `{a,b}`, a backslash, a tab, `//`, a letter outside English or unusual brackets always needs a person, because git and Biome read some of these differently.
+**`.gitignore`:** Biome and Prettier skip what it names, also when git keeps the file. So the guard asks git which files of the repo are hidden that weren't before, and stops the pull request for those. A plain new line that hides nothing, such as `build/`, `*.log` or `!.env.example`, needs nobody.
+
+- **Plain** means names of English letters, digits and `. _ - + @ ~`, with `*`, `**` as a whole folder, `/` and a leading `!`. Every other new line needs a person, `*.py[cod]` too, because git and Biome read some of them differently: Biome obeys `src/{a,b}.ts` and `src[!x]a.ts`, git doesn't.
+- **Beside a line that isn't plain,** plain ones can still be added. Taking a line out or moving one needs a person, and so does any change when the line that isn't plain has a `!`, or when a `.gitignore` is a link.
+- **A yes to a line that isn't plain also covers files that come later.** The guard can't tell that `src/{a,b}.ts` hides a `src/a.ts` added next month. The same goes for a `.gitignore` that is a link, and for what is later written in the file it points at.
+- **Two pull requests open at once** can pass one by one and hide a file together: one adds the line, the other the file. Switch on "Require branches to be up to date before merging" in your branch rules, and the second is judged with the first in it.
 
 **`lefthook-local.yml`** and its other names (`.lefthook-local.toml`, `.config/lefthook-local.json` and so on) belong on one machine: name yours in `.git/info/exclude`. Committed, it can switch off the hooks of everybody who pulls it.
 

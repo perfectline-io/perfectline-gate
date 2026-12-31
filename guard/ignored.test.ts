@@ -61,8 +61,10 @@ src/old.ts
 # local tools {a,b}
 build/
 *.log
-*.py[cod]
-report.[0-9]*.json
+/.yarn/*
+!/.yarn/releases
+*~
+node_modules/@scope/pkg-1.2+x
 .env.*
 !.env.example
 **/tmp/**
@@ -78,10 +80,15 @@ it.each([
 
 it.each([
   ['a file', { '.gitignore': 'src/a.ts\n' }, ['src/a.ts']],
-  ['a pattern', { '.gitignore': '*[x].ts\nsrc/b*\n' }, ['src/b [x].ts']],
+  ['a pattern', { '.gitignore': 'src/b*\n' }, ['src/b [x].ts']],
   ['a folder', { '.gitignore': 'web/\n' }, ['web/c.ts']],
   ['a .gitignore further down', { 'src/.gitignore': '/a.ts\n' }, ['src/a.ts']],
   ['one in a folder with a tab', { 'a\tb/.gitignore': 'c.ts\n', 'a\tb/c.ts': '' }, ['a\tb/c.ts']],
+  [
+    'one in a folder called index',
+    { 'index/.gitignore': 'c.ts\n', 'index/c.ts': '' },
+    ['index/c.ts'],
+  ],
   ['an old line, in a new file', { 'dist/d.ts': 'f(5);' }, ['dist/d.ts']],
 ])('finds what is hidden by %s', (_name, files, hidden) => {
   const expected = hidden.map((path) => `rule-weakened ${path}`);
@@ -97,16 +104,58 @@ it('says nothing about a file that was hidden before', () => {
   expect(found(base, commit({ 'src/old.ts': 'g(3);' }))).toEqual([]);
 });
 
-it.each(['x/{a,b}.ts', 'x.ts\t', 'x\\a.ts', 'x[^d-c]', 'x[a', 'x//a.ts', 'é.ts'])(
-  'asks about the new line %j, which git and a linter may read differently',
-  (line) => {
-    const asked = commit({ '.gitignore': `dist/\nsrc/old.ts\n${line}\n` });
-    expect(found(base, asked)).toEqual(['gate-changed .gitignore']);
-    // Once it is there, it doesn't ask again.
-    const moved = commit({ '.gitignore': `${line}\ndist/\nsrc/old.ts\nlogs/\n` });
-    expect(found(asked, moved)).toEqual([]);
-  },
-);
+it.each([
+  ...['x/{a,b}.ts', 'x.ts\t', 'x\\a.ts', 'x[^d-c]', 'x[a', 'x//a.ts', 'é.ts'],
+  ...['x[!y]a.ts', 'x[^0-9]a.ts', '*.py[cod]', 'x?.ts', 'x**.ts', 'a b.ts', 'x.ts ', ' x.ts'],
+  ...['x,y', 'x#', '\ufeffx', '!', '!!x', '/', 'x\ry'],
+])('asks about the new line %j, which is not plain', (line) => {
+  const asked = commit({ '.gitignore': `dist/\nsrc/old.ts\n${line}\n` });
+  expect(found(base, asked)).toEqual(['gate-changed .gitignore']);
+});
+
+// Git doesn't see that Biome hides web/c.ts by the line with {c,d}.
+const UNCLEAR = 'dist/\nsrc/old.ts\nweb/{c,d}.ts\n';
+it.each([
+  ['a ! line goes', { '.gitignore': `${UNCLEAR}!web/c.ts\n` }, { '.gitignore': UNCLEAR }],
+  [
+    'a ! line moves up',
+    { '.gitignore': `${UNCLEAR}!web/c.ts\n` },
+    { '.gitignore': `!web/c.ts\n${UNCLEAR}` },
+  ],
+  [
+    'a ! line goes further down',
+    { '.gitignore': UNCLEAR, 'web/.gitignore': '!c.ts\n' },
+    { 'web/.gitignore': 'logs/\n' },
+  ],
+  [
+    'a .gitignore with a ! line goes',
+    { '.gitignore': UNCLEAR, 'web/.gitignore': '!c.ts\n' },
+    { 'web/.gitignore': null },
+  ],
+  [
+    'a line comes after a ! line that is not plain',
+    { '.gitignore': 'dist/\nsrc/old.ts\n!web/[c].ts\n' },
+    { '.gitignore': 'dist/\nsrc/old.ts\n!web/[c].ts\nlogs/\n' },
+  ],
+])('asks when, beside a line that is not plain, %s', (_name, before, after) => {
+  const from = commit(before);
+  expect(found(from, commit(after)).some((finding) => finding.startsWith('gate-changed'))).toBe(
+    true,
+  );
+});
+
+it('finds a file that git took for hidden already by a line that is not plain', () => {
+  const from = commit({ '.gitignore': 'web/[[:alpha:]].ts\n' });
+  const to = commit({ '.gitignore': 'web/[[:alpha:]].ts\nweb/c.ts\n' });
+  expect(found(from, to)).toEqual(['rule-weakened web/c.ts']);
+});
+
+it('lets plain lines come beside a line that is not plain', () => {
+  const from = commit({ '.gitignore': UNCLEAR });
+  const to = commit({ '.gitignore': `# tools\nbuild/\n${UNCLEAR}\n!.env.example\n` });
+  expect(found(from, to)).toEqual([]);
+  expect(found(to, commit({ 'src/new.ts': 'f(6);' }))).toEqual([]);
+});
 
 it('asks about a .gitignore that is a link, because Biome follows it and git does not', () => {
   writeFileSync(join(folder, 'list.txt'), 'c.ts\n');
@@ -114,6 +163,14 @@ it('asks about a .gitignore that is a link, because Biome follows it and git doe
   const linked = commit({});
   expect(found(base, linked)).toEqual(['gate-changed web/.gitignore']);
   expect(found(linked, commit({ 'src/a.ts': 'g(1);' }))).toEqual([]);
+  // The list behind the link may be what hides a file, or what shows it.
+  const more = commit({ 'src/.gitignore': 'logs/\n' });
+  expect(found(linked, more)).toEqual(['gate-changed src/.gitignore']);
+});
+
+it('says nothing about a file that a line that is not plain hid before', () => {
+  const from = commit({ '.gitignore': 'web/[c].ts\n' });
+  expect(found(from, commit({ 'src/a.ts': 'g(1);' }))).toEqual([]);
 });
 
 it('compares with where the branch left, not with what the base did since', () => {

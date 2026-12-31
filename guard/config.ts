@@ -1,6 +1,5 @@
 // Changes to the files that decide what the checks demand.
 
-import { compareIgnoreFile, isIgnoreFile } from './ignored.ts';
 import { matchesGlob } from './paths.ts';
 import { mask } from './source.ts';
 import type { ChangedFile, Finding, GuardConfig } from './types.ts';
@@ -274,9 +273,6 @@ function compareConfig(file: ChangedFile): Finding[] {
     return isNew
       ? [needsPerson(file.path, 'A new lint config can override the one above it.')]
       : compareJson(file, compareBiome);
-  }
-  if (isIgnoreFile(file.path)) {
-    return compareIgnoreFile(file);
   }
   if (/(?:^|\/)package\.json$/.test(file.path)) {
     return isNew ? [] : compareJson(file, comparePackage);

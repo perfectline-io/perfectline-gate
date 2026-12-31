@@ -346,7 +346,8 @@ with `--no-verify` until people forget it exists.**
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
    - `build` runs `tsc -p tsconfig.build.json`, and that file extends your `tsconfig.json`. Its `rootDir` and `include` name `src`: if your source folder has another name, change both. If you already have a `build` script, keep it and leave this file out.
-   - If your repo has nothing to build, leave out `tsconfig.build.json` and the script `build`, take `&& npm run build` out of the script `ci`, and delete the `Build` step from `.github/workflows/ci.yml`.
+   - The build writes to the `outDir` of your `tsconfig.json`. If that sets none, the files land in your source folder: add `"outDir": "dist"` to the `compilerOptions` of `tsconfig.build.json`, and `dist/` to `.gitignore` if it isn't there. With `noEmit: true` you need neither: the build then writes nothing and only checks the types.
+   - If your repo has nothing to build, leave out `tsconfig.build.json` and the script `build`, take `&& npm run build` out of the script `ci`, and delete the `Build` step and the comment above it from `.github/workflows/ci.yml`.
 3. **Run each check on the whole repo** and fix or loosen until it passes:
    - `tsc`: `guard/` imports its own files as `.ts`. If your `tsconfig.json` includes that folder, set `rewriteRelativeImportExtensions` there, or `allowImportingTsExtensions` when `tsc` never writes files; without one of them it stops with TS5097.
    - `tsc`: enable each strict flag from `tsconfig.json` that passes today, and keep a list of the rest

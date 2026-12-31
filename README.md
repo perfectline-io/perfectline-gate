@@ -2,7 +2,7 @@
 
 A strict pre-commit gate for TypeScript repos. Every commit has to pass:
 
-1. a **secrets scan** of what's staged (real-shaped API keys, private keys, `.env` files)
+1. a **secrets scan** of what's staged, with [Gitleaks](https://github.com/gitleaks/gitleaks) (real-shaped API keys, long tokens of any provider, private keys, `.env` files)
 2. **Biome** format and lint, with autofix: fixable problems are fixed and re-staged, the rest block
 3. **`tsc --noEmit`** on the whole project, with strict flags on
 4. **unit tests** (vitest) with an **enforced coverage floor**
@@ -37,32 +37,38 @@ To start your own project from it, replace `src/` with your code, rename the pac
 `scripts/prove.sh` copies the repo (minus `.gitignore`'d files) into a temp folder, runs `git init` and
 `npm ci` there, and then:
 
-| Step                                                                     | Expected                                      |
-| ------------------------------------------------------------------------ | --------------------------------------------- |
-| a good first commit                                                      | accepted                                      |
-| `git commit -a` with a good change                                       | accepted                                      |
-| commit message `updated stuff`                                           | blocked by `conventional-commit`              |
-| a commit message that is only `#` comments                               | blocked by `conventional-commit`              |
-| `git commit -v` of a 30,000-line file, good message                      | accepted                                      |
-| a file holding a fake AWS key                                            | blocked by `secrets`                          |
-| a staged `.env`                                                          | blocked by `secrets`                          |
-| `const x: number = '-'`                                                  | blocked by `typecheck`                        |
-| a test changed to fail                                                   | blocked by `test`                             |
-| a new file with no tests                                                 | blocked by `test` (coverage under the floor)  |
-| `export const X="-"` (badly formatted)                                   | accepted, and the committed file is formatted |
-| `npm run ci` on the good history                                         | passes                                        |
-| `npm run check:commits -- nosuch..HEAD`                                  | fails (a range git can't resolve)             |
-| a bad message, a secret, a type error, each committed with `--no-verify` | `npm run ci` fails on each                    |
-| a harmless new line in `.gitignore`                                      | `npm run guard` accepts it                    |
-| a committed file that a new line in `.gitignore` names                   | the linter skips it, `npm run guard` doesn't  |
-| a `lefthook-local.yml` that skips everything                             | the hooks are off, `npm run guard` refuses it |
-| a test's exact assertion replaced by `toBeDefined()`                     | the hooks accept it, `npm run guard` doesn't  |
-| an expected value edited along with the code                             | `npm run old-tests` reports it, and exits 0   |
+| Step                                                                    | Expected                                      |
+| ----------------------------------------------------------------------- | --------------------------------------------- |
+| a good first commit                                                     | accepted                                      |
+| `git commit -a` with a good change                                      | accepted                                      |
+| commit message `updated stuff`                                          | blocked by `conventional-commit`              |
+| a commit message that is only `#` comments                              | blocked by `conventional-commit`              |
+| `git commit -v` of a 30,000-line file, good message                     | accepted                                      |
+| a file holding a fake AWS key                                           | blocked by `secrets`                          |
+| a 40-character token of no known provider                               | blocked by `secrets`                          |
+| the same token on the line after its name                               | blocked by `secrets`                          |
+| a staged `.env`                                                         | blocked by `secrets`                          |
+| a model's commit hash named `tokenizer`                                 | blocked by `secrets`                          |
+| the same hash, with an exception in `.gitleaks.toml`                    | accepted, and `npm run guard` asks a person   |
+| another token in the file that has the exception                        | blocked by `secrets`                          |
+| `const x: number = '-'`                                                 | blocked by `typecheck`                        |
+| a test changed to fail                                                  | blocked by `test`                             |
+| a new file with no tests                                                | blocked by `test` (coverage under the floor)  |
+| `export const X="-"` (badly formatted)                                  | accepted, and the committed file is formatted |
+| `npm run ci` on the good history                                        | passes                                        |
+| `npm run check:commits -- nosuch..HEAD`                                 | fails (a range git can't resolve)             |
+| a bad message, a secret, a long token, a type error, with `--no-verify` | `npm run ci` fails on each                    |
+| `npm run test:secrets`, the tests of the secrets scan                   | passes                                        |
+| a harmless new line in `.gitignore`                                     | `npm run guard` accepts it                    |
+| a committed file that a new line in `.gitignore` names                  | the linter skips it, `npm run guard` doesn't  |
+| a `lefthook-local.yml` that skips everything                            | the hooks are off, `npm run guard` refuses it |
+| a test's exact assertion replaced by `toBeDefined()`                    | the hooks accept it, `npm run guard` doesn't  |
+| an expected value edited along with the code                            | `npm run old-tests` reports it, and exits 0   |
 
 Each blocked step also checks that the _right_ gate blocked it, by looking for that gate's message. The
 script prints PASS/FAIL per step, exits 0 only if every step went as expected, and removes its temp
 folder on exit, pass or fail. `VERBOSE=1 npm run prove` prints each step's full output. The copy needs
-about 200 MB for `node_modules`; set `TMPDIR` to put it elsewhere.
+about 200 MB for `node_modules`; set `TMPDIR` to put it elsewhere. Gitleaks, about 8 MB to download, stays in `~/.cache/gitleaks`.
 
 ## The checks
 
@@ -82,14 +88,20 @@ parallel.
 | `test`            | `npm run test:coverage` (`vitest run --coverage`)     | the whole project  | yes                       |
 | `file-size`       | `scripts/hooks/check-file-size.sh` (300 lines)        | staged files       | no, warns                 |
 
-**Secrets.** `check-secrets.sh` reads the staged blob (`git show :path`), not the file on disk: a key
-you staged and then deleted from your editor is still in the commit. It looks for real-shaped tokens
-only (provider prefix plus realistic length): Anthropic, OpenAI, Stripe, AWS access key IDs, GitHub,
-Slack, Google, Resend, npm, and PEM private keys. Placeholders like `sk_test_123` in docs pass. It
-blocks `.env` and `.env.*` by name, whatever they contain, and allows `.env.example`. On a hit it prints
-the file, pattern and line numbers, never the match, so the key doesn't end up in your scrollback or CI
-logs. Add patterns for your own vendors to `PATTERNS`. It's a fast first line, not a full scanner: for
-a deeper scan, add a tool such as gitleaks or trufflehog in CI as well.
+**Secrets.** `check-secrets.sh` reads the staged blob (`git show :path`), not the file on disk: a key you staged and then deleted from your editor is still in the commit. [Gitleaks](https://github.com/gitleaks/gitleaks) does the search, with its own rules and the 14 in `.gitleaks.toml`. Ours add:
+
+- **Long values of any provider**: 40 or more letters, digits, `_` or `-`, close after the word token, secret or key. The value stands in quotes or right after an equals sign, at most 30 characters after the word, also when it is on the next line; or without quotes after a colon, as in YAML.
+- **Tokens with a provider's prefix**, wherever they stand in a text: Anthropic, OpenAI, Stripe, AWS access key IDs, GitHub, Slack, Google, Resend, npm, and PEM private keys.
+
+Placeholders like `sk_test_123` in docs pass. The script blocks `.env` and `.env.*` by name, whatever they contain, and allows `.env.example`. On a hit it prints the file, the line and the rule, never the match, so the key doesn't end up in your scrollback or CI logs. Add a rule for your own vendor to `.gitleaks.toml`.
+
+**What it doesn't see.** Our rules for long values skip one with a dot, slash or plus sign in it, one that comes after another word in the same quotes (`'Bearer …'`), and one that YAML puts on the next line without quotes (`token: >-`). Lockfiles are skipped. Gitleaks skips binary files and some names (images, fonts, `node_modules`, `go.sum`, `jquery.js`, `.gitleaks.toml` and more; an SVG is read), passes a value that contains `false` or the whole alphabet, and reads a file over 100 KB in pieces, so it can miss a value on the border of two when there is no blank line near it. Only what is staged or tracked now is read, not the Git history.
+
+**The first scan downloads Gitleaks 8.30.1**, about 8 MB with `curl` from its GitHub release, checks it against a checksum in the script, and keeps it with its licence in `~/.cache/gitleaks` (or in `gitleaks` under `XDG_CACHE_HOME`). `npm ci` doesn't download it. After that, scans need no network. Offline before the first scan, the commit is blocked with exit 2 and one line that says why: without a complete scan the script never passes. Gitleaks is under the [MIT licence](https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE); this repo holds no copy of it.
+
+**Windows and Mac are untried.** The script has a pinned download for both, on Intel and ARM, but it has only run on Linux. On Windows it needs Git Bash, or WSL, which counts as Linux.
+
+`npm run test:secrets` tests the scan itself. It takes about 20 seconds, so neither the hook nor CI runs it: run it when you change the script or `.gitleaks.toml`. A copy has it only if you [take the tests along](#adapting-it-to-an-existing-repo).
 
 **Format and lint.** Biome formats and lints in one pass. `biome.json` uses the recommended rules plus
 a few strict ones: no unused imports or variables, no `any`, no non-null assertions, `import type` for
@@ -206,7 +218,7 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
 **`lefthook-local.yml`** and its other names (`.lefthook-local.toml`, `.config/lefthook-local.json` and so on) belong on one machine: name yours in `.git/info/exclude`. Committed, it can switch off the hooks of everybody who pulls it.
 
-**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, it is older than this: copy `guard/` again, or add these to `protected`: `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore` and `**/.biome.json*`. With `**/.gitignore` in that list, every change to one needs a person.
+**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, or its `guard/settings.ts` doesn't name `.gitleaks.toml`, it is older than this: copy `guard/` again, or add these to `protected`: `.gitleaks.toml`, `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore` and `**/.biome.json*`. With `**/.gitignore` in that list, every change to one needs a person.
 
 ### The old tests, against the new code
 
@@ -273,6 +285,39 @@ LEFTHOOK=0 git commit …                       # skip all hooks
 
 CI still runs everything, so a skipped job only moves the failure to the PR.
 
+### Let one harmless long value through
+
+The scan can stop something that is no secret, such as the commit hash of a model next to the word tokenizer. Skipping the hook doesn't help, because CI finds it again. Write an exception instead:
+
+1. Look at what the scan printed: `SECRET DETECTED in config/model.json:3 (long-value-beside-a-secret-word)`. In brackets is the rule.
+2. Add an exception for that rule, that file and that exact value at the end of `.gitleaks.toml`:
+
+   ```toml
+   [[allowlists]]
+   description = "The commit of the tokenizer model we use"
+   targetRules = ["long-value-beside-a-secret-word"]
+   condition = "AND"
+   paths = ['''(?:^|/)config/model\.json$''']
+   regexes = ['''^0123456789abcdef0123456789abcdef01234567$''']
+   ```
+
+3. Stage both files and commit them together. If the scan now prints another rule for the same value, such as `generic-api-key`, add that rule to `targetRules` too: a value that two rules find needs both, and most real hashes do.
+4. `Gate guard` fails on the pull request, because `.gitleaks.toml` is a protected file. A person looks at the value and comments `/allow` with the commit, as under [The gate guard](#the-gate-guard). An agent can propose an exception, but once `Gate guard` is required in your branch rules it can't merge one on its own.
+
+**All four parts have to be there.** With `paths` but no `targetRules`, Gitleaks skips the whole file, and a real key in it passes. Without `condition = "AND"`, the file alone is enough, and so is the value alone. Without `^` and `$`, a longer value that contains yours passes too. The scan doesn't refuse an exception that is too wide, so the person who allows it has to look at all four.
+
+The path is matched at its end: `(?:^|/)config/model\.json$` also means `app/config/model.json`, for the same value. A rule name that doesn't exist stops the scan. A `gitleaks:allow` comment or a `.gitleaksignore` file lets nothing through. At the commit the scan reads `.gitleaks.toml` from your working copy; CI reads the committed one.
+
+### If your copy still has `PATTERNS`
+
+Then its `check-secrets.sh` is older than the scan with Gitleaks. To update it:
+
+1. Copy `scripts/hooks/check-secrets.sh`, `.gitleaks.toml`, `guard/`, and the cache step for `~/.cache/gitleaks` in `.github/workflows/ci.yml`.
+2. If you added patterns of your own to `PATTERNS`, write each one as a rule in `.gitleaks.toml`, like the ones there.
+3. If your repo already has a `.gitleaks.toml`, keep it and merge our rules into it, with `useDefault = true` under `[extend]`.
+4. If you keep an older `guard/`, add `.gitleaks.toml` to `protected` in `guard.config.json`. Without that, anybody can add an exception.
+5. Leave the script `test:secrets` out, or take the tests along, as under [Adapting it to an existing repo](#adapting-it-to-an-existing-repo).
+
 ## Everyday notes
 
 - **A file you haven't staged can still block a commit.** `tsc` and the tests read the working tree, so
@@ -288,13 +333,16 @@ CI still runs everything, so a skipped job only moves the failure to the PR.
 
 ## Adapting it to an existing repo
 
-Copy `lefthook.yml`, `scripts/hooks/`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts, then
-adapt as below. Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
+Copy `lefthook.yml`, `scripts/hooks/`, `.gitleaks.toml`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts named in step 2, then adapt as below. If the repo already has a `.gitleaks.toml`, merge our rules into it.
+
+Leave out the scripts `prove`, `coverage:ratchet` and `test:secrets`: they need more than these files. To have the tests of the secrets scan too, take `test:secrets`, `scripts/check-secrets.test.ts` and the two lines with `mode === 'secrets'` in `vitest.config.ts`. They need Vitest, Biome and the example at the end of our `.gitleaks.toml`. Without the test file or those lines, `test:secrets` fails with "No test files found".
+
+Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
 with `--no-verify` until people forget it exists.**
 
 1. **Pin and install**: `npm i -D --save-exact lefthook` (plus `@biomejs/biome` and
    `@vitest/coverage-v8` if you adopt them). Commit the lockfile.
-2. **Scripts**: add `prepare`, `typecheck`, `test:coverage`, `lint`, `check:secrets`, `check:commits`
+2. **Scripts**: add `prepare`, `typecheck`, `test:coverage`, `lint`, `check:secrets`, `check:commits`, `guard`, `old-tests`, `build`
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
 3. **Run each check on the whole repo** and fix or loosen until it passes:
@@ -305,6 +353,7 @@ with `--no-verify` until people forget it exists.**
      going down, not a target the first commit has to hit.
    - Formatter: if it would reformat most files, do that as one commit of its own and put its SHA in
      `.git-blame-ignore-revs`, so `git blame` skips it.
+   - Secrets: `npm run check:secrets` reads every tracked file. Rotate what is real; give what is harmless [an exception](#let-one-harmless-long-value-through) in `.gitleaks.toml`.
    - Commit messages: `npm run check:commits` checks only what's new against `origin/main`, so old
      history doesn't fail. If your team doesn't use Conventional Commits, agree on it first, or edit
      `TYPES` and the pattern in `check-commit-msg.sh` to match what you do use.
@@ -370,10 +419,12 @@ which checks the changed packages and everything that depends on them.
 guard/                          what the guard looks for, and the old tests, with their own tests
 guard.config.json               which files it protects, and whose approval counts
 lefthook.yml                    the hooks
+.gitleaks.toml                  what the secrets scan looks for, and its exceptions
 scripts/hooks/check-secrets.sh  secrets scan (staged blobs; CI passes it every tracked file)
 scripts/hooks/check-commit-msg.sh   one commit message, or --text for a PR title
 scripts/hooks/check-commits.sh  every commit message in a range (CI and npm run ci)
 scripts/hooks/check-file-size.sh    soft warning for long files
+scripts/check-secrets.test.ts   tests of the secrets scan (npm run test:secrets)
 scripts/prove.sh                proves the gate on a fresh copy
 biome.json                      format and lint rules
 tsconfig.json                   strict compiler options (tsconfig.build.json for the build)

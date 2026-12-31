@@ -1,0 +1,117 @@
+# What the secrets scan looks for: scripts/hooks/check-secrets.sh runs Gitleaks
+# with this file, at the commit and in CI.
+#
+# A false positive gets its exception at the end of this file, by its rule, its
+# file and its exact value, so that a review sees it. A `gitleaks:allow` comment
+# and a .gitleaksignore file except nothing. Gitleaks never scans this file: no
+# real secret belongs in it.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "long-value-beside-a-secret-word"
+description = "40 or more characters beside token, secret or key, also on the next line"
+regex = '''(?:[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Kk]ey|KEY)[^\n]{0,30}(?:\r?\n[ \t]*)?["'`=]([A-Za-z0-9_-]{40,})(?:[^A-Za-z0-9_./+-]|$)'''
+secretGroup = 1
+keywords = ["token", "secret", "key"]
+
+# Gitleaks' own rule for this form lets a random value pass when it happens to
+# contain one of its stop words, about 1 in 70.
+[[rules]]
+id = "long-value-after-a-secret-word-and-colon"
+description = "40 or more characters without quotes after token, secret or key and a colon, as in YAML"
+regex = '''(?:[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Kk]ey|KEY)[A-Za-z0-9_-]{0,30}:[ \t]+([A-Za-z0-9_-]{40,})(?:[^A-Za-z0-9_./+-]|$)'''
+secretGroup = 1
+keywords = ["token", "secret", "key"]
+
+# Forms that Gitleaks has no rule for, or only a narrower one: its rules for
+# Stripe, Google and npm want a quote, a space or the end of the line after the
+# value, so a key before a full stop or in a web address passes. Each rule here
+# asks for a realistic length, so a placeholder like `sk_test_123` passes.
+
+[[rules]]
+id = "anthropic-key-any"
+description = "Anthropic key"
+regex = '''sk-ant-[A-Za-z0-9_-]{20,}'''
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "openai-key-any"
+description = "OpenAI key"
+regex = '''sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}'''
+keywords = ["sk-proj-", "sk-svcacct-", "sk-admin-"]
+
+[[rules]]
+id = "stripe-key-any"
+description = "Stripe secret or restricted key"
+regex = '''[sr]k_(?:test|live)_[A-Za-z0-9]{16,}'''
+keywords = ["sk_test_", "sk_live_", "rk_test_", "rk_live_"]
+
+[[rules]]
+id = "stripe-webhook-secret"
+description = "Stripe webhook secret"
+regex = '''whsec_[A-Za-z0-9]{24,}'''
+keywords = ["whsec_"]
+
+[[rules]]
+id = "aws-access-key-id-any"
+description = "AWS access key id"
+regex = '''AKIA[A-Z0-9]{16}'''
+keywords = ["akia"]
+
+[[rules]]
+id = "github-token-any"
+description = "GitHub token"
+regex = '''gh[pousr]_[A-Za-z0-9]{36}'''
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
+
+[[rules]]
+id = "github-fine-grained-token-any"
+description = "GitHub fine-grained token"
+regex = '''github_pat_[A-Za-z0-9_]{60,}'''
+keywords = ["github_pat_"]
+
+[[rules]]
+id = "slack-token-any"
+description = "Slack token"
+regex = '''xox[abposr]-[A-Za-z0-9-]{10,}'''
+keywords = ["xoxa-", "xoxb-", "xoxp-", "xoxo-", "xoxs-", "xoxr-"]
+
+[[rules]]
+id = "google-api-key-any"
+description = "Google API key"
+regex = '''AIza[0-9A-Za-z_-]{35}'''
+keywords = ["aiza"]
+
+[[rules]]
+id = "resend-key"
+description = "Resend key"
+regex = '''re_[A-Za-z0-9]{8,}_[A-Za-z0-9]{16,}'''
+keywords = ["re_"]
+
+[[rules]]
+id = "npm-token-any"
+description = "npm token"
+regex = '''npm_[A-Za-z0-9]{36}'''
+keywords = ["npm_"]
+
+[[rules]]
+id = "private-key-header"
+description = "The first line of a PEM private key"
+regex = '''-----BEGIN [A-Z ]*PRIVATE KEY-----'''
+keywords = ["private key-----"]
+
+# An exception always has these four parts. Copy the example, without the `# `:
+#   targetRules  the rule that the scan printed after the file. Without it,
+#                Gitleaks skips the whole file, real keys included.
+#   condition    "AND", or the file alone is enough, and so is the value alone
+#   paths        one file, from the repo root, with \. for each dot
+#   regexes      the exact value between ^ and $
+#
+# [[allowlists]]
+# description = "The commit of the tokenizer model we use"
+# targetRules = ["long-value-beside-a-secret-word"]
+# condition = "AND"
+# paths = ['''(?:^|/)config/model\.json$''']
+# regexes = ['''^0123456789abcdef0123456789abcdef01234567$''']

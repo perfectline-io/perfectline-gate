@@ -75,6 +75,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: bash scripts/hooks/check-commit-msg.sh --text "$PR_TITLE"
 
+      # Gitleaks, which the scan downloads when it isn't there. The script pins
+      # the version, so a change of it starts a new cache.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/gitleaks
+          key: gitleaks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/hooks/check-secrets.sh') }}
       - name: No secrets in tracked files
         run: npm run --silent check:secrets
 

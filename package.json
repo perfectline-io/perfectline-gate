@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:secrets": "vitest run --mode secrets scripts/check-secrets.test.ts",
     "coverage:ratchet": "vitest run --coverage --mode ratchet",
     "guard": "node guard/main.ts",
     "old-tests": "node guard/run-old-tests.ts",

@@ -16,6 +16,8 @@ export const ALWAYS_PROTECTED = [
   '.config/lefthook-local.*',
   // Biome skips what it names, and git doesn't know it.
   '**/.ignore',
+  // What the secrets scan looks for, and what it lets through.
+  '.gitleaks.toml',
 ];
 
 export function parseSettings(source: string): GuardConfig {

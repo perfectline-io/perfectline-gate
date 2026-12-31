@@ -188,6 +188,9 @@ it('leaves the index, the files, the repo and the temp folder as they were', () 
   vi.stubEnv('TMPDIR', temp);
   const marker = join(folder, '.git/monitor-ran');
   writeFileSync(join(folder, '.git/monitor'), `#!/bin/sh\ntouch '${marker}'\n`, { mode: 0o755 });
+  // The guard reads `head` last, so an index that equals it would hide that the guard wrote to it.
+  writeFileSync(join(folder, 'src/a.ts'), 'staged(1);');
+  git('add', '--force', 'src/a.ts');
   const state = () => [
     git('ls-files', '-v', '--stage'),
     git('status', '--porcelain'),
@@ -197,11 +200,14 @@ it('leaves the index, the files, the repo and the temp folder as they were', () 
   const before = state();
   git('config', 'core.splitIndex', 'true');
   git('config', 'core.fsmonitor', join(folder, '.git/monitor'));
+  // As git sets it for a submodule. The guard must not read the lists that lie there.
+  git('config', 'core.worktree', folder);
   try {
     expect(found(base, head)).toEqual(['rule-weakened src/a.ts']);
   } finally {
     git('config', '--unset', 'core.splitIndex');
     git('config', '--unset', 'core.fsmonitor');
+    git('config', '--unset', 'core.worktree');
     vi.unstubAllEnvs();
   }
   expect(state()).toEqual(before);

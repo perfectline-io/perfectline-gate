@@ -135,19 +135,24 @@ if [ "$copies" -gt 0 ]; then
 
   # Run from the parent of the copies, so that a .gitleaksignore among them is
   # only a file to scan. Exit 1 is what Gitleaks also uses for its own errors,
-  # so findings get a number of their own.
+  # so findings get a number of their own. The outer braces keep back the line
+  # that bash itself prints about a program that was killed.
   status=0
-  (cd "$work" && "$gitleaks" dir . --config "$config" --no-banner --no-color --redact \
+  { (cd "$work" && "$gitleaks" dir . --config "$config" --no-banner --no-color --redact \
     --ignore-gitleaks-allow --log-level error --exit-code 10 \
     --report-format template --report-template line.tmpl --report-path report) \
-    >"$work/log" 2>&1 || status=$?
+    >"$work/log" 2>&1 || status=$?; } 2>/dev/null
 
   # It can log an error about one file and still end with 0.
   if [ "$status" -ne 10 ] && { [ "$status" -ne 0 ] || [ -s "$work/log" ]; }; then
     # Its last line, without the colours and the time.
     reason=$(tail -n 1 "$work/log" | sed -E -e $'s/\033\\[[0-9;]*m//g' -e 's/^[0-9:]+[AP]M //')
-    fail "Gitleaks ended with exit $status: $reason"
+    fail "Gitleaks ended with exit $status: ${reason:-it gave no reason}"
   fi
+
+  # It writes a report after a clean scan too. An empty file in its place, which
+  # a damaged cache can leave, runs as an empty script: exit 0 and no scan.
+  [ -f "$work/report" ] || fail "Gitleaks left no report, so there was no scan; delete $cache and try again"
 
   if [ "$status" -eq 10 ]; then
     found=1

@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -204,10 +205,19 @@ describe('nothing gets around it', () => {
     expect(exitCode).toBe(1);
   });
 
+  test('a name that Git would read as a pattern', () => {
+    writeFileSync(join(repo, ':x.ts'), line());
+    expect(inRepo(['git', '--literal-pathspecs', 'add', ':x.ts']).exitCode).toBe(0);
+    expect(scan(':x.ts').output).toContain('in :x.ts:1 (');
+  });
+
   test('an .env file, whatever is in it, but not its template', () => {
     expect(scanText('A=1', '.env').exitCode).toBe(1);
     expect(scanText('A=1', 'app/.env.local').exitCode).toBe(1);
-    expect(scanText('A=1', '.env.example').exitCode).toBe(0);
+    for (const template of ['example', 'sample', 'template', 'local.example']) {
+      expect(scanText('A=1', `.env.${template}`).exitCode).toBe(0);
+      expect(scanText(line(), `.env.${template}`).exitCode).toBe(1);
+    }
   });
 });
 
@@ -232,11 +242,47 @@ describe('what passes', () => {
 
   test('a lockfile, and a file that the commit deletes', () => {
     const line = `token = "${value(40)}"`;
-    expect(scanText(line, 'bun.lock').exitCode).toBe(0);
+    for (const lockfile of ['bun.lock', 'package-lock.json', 'pnpm-lock.yaml', 'bun.lockb']) {
+      expect(scanText(line, lockfile).exitCode).toBe(0);
+    }
     stage('gone.ts', line);
     inRepo(['git', 'rm', '-q', '-f', 'gone.ts']);
     expect(scan('gone.ts').exitCode).toBe(0);
   });
+
+  // Its commit is one of this repo, so a scan that read it would see the token.
+  test('a submodule', () => {
+    stage('config.ts', `token = "${value(40)}"`);
+    const who = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+    expect(inRepo(['git', ...who, 'commit', '-q', '-m', 'one']).exitCode).toBe(0);
+    const id = inRepo(['git', 'rev-parse', 'HEAD']).output.trim();
+    const add = ['git', 'update-index', '--add', '--cacheinfo', `160000,${id},module`];
+    expect(inRepo(add).exitCode).toBe(0);
+    expect(scan('module')).toEqual({ exitCode: 0, output: '' });
+  });
+});
+
+test('no copy of a staged file is left behind', () => {
+  const temporary = join(repo, 'temporary');
+  mkdirSync(temporary);
+  for (const text of ['clean', `token = "${value(40)}"`]) {
+    stage('config.ts', text);
+    inRepo(['bash', SCRIPT, 'config.ts'], { TMPDIR: temporary });
+    expect(readdirSync(temporary)).toEqual([]);
+  }
+});
+
+// A copy of this repo may take the package.json scripts and not this file.
+test('npm run test:secrets fails where these tests are missing', () => {
+  mkdirSync(join(repo, 'src'));
+  writeFileSync(join(repo, 'package.json'), readFileSync(join(ROOT, 'package.json')));
+  symlinkSync(join(ROOT, 'node_modules'), join(repo, 'node_modules'));
+  const passing = "import { test } from 'vitest';\ntest('other', () => {});\n";
+  writeFileSync(join(repo, 'src/a.test.ts'), passing);
+  expect(inRepo(['npm', 'run', 'test']).exitCode).toBe(0);
+  const { exitCode, output } = inRepo(['npm', 'run', 'test:secrets']);
+  expect(output).toContain('No test files found');
+  expect(exitCode).toBe(1);
 });
 
 // With a copy of the script, which reads the .gitleaks.toml of the repo it is in.
@@ -319,13 +365,13 @@ describe("when it can't scan", () => {
   }
 
   // Programs of our own first in PATH, and an empty cache.
-  function scanWith(programs: Record<string, string>) {
+  function scanWith(programs: Record<string, string>, path = process.env.PATH) {
     for (const [name, text] of Object.entries(programs)) {
       program(join(repo, 'bin', name), text);
     }
     stage('config.ts', 'const a = 1;\n');
     return inRepo(['bash', SCRIPT, 'config.ts'], {
-      PATH: `${join(repo, 'bin')}:${process.env.PATH}`,
+      PATH: `${join(repo, 'bin')}:${path}`,
       XDG_CACHE_HOME: cache(),
     });
   }
@@ -375,7 +421,7 @@ describe("when it can't scan", () => {
     ['MINGW64_NT-10.0-26100', 'x86_64', 'windows_x64', 'gitleaks.exe'],
   ])('on %s the download is kept with its licence, and used again', (name, cpu, folder, exe) => {
     const made = join(repo, 'made');
-    program(join(made, exe), 'exit 0');
+    program(join(made, exe), ': >report');
     writeFileSync(join(made, 'LICENSE'), 'MIT');
     expect(inRepo(['tar', '-czf', 'download', '-C', made, exe, 'LICENSE']).exitCode).toBe(0);
     // Only unzip opens the Windows file, so a tar that tries has to fail.
@@ -395,6 +441,32 @@ describe("when it can't scan", () => {
     expect(scanWith({ ...programs, curl: 'exit 6' })).toEqual({ exitCode: 0, output: '' });
   });
 
+  test("a download with the right checksum that can't be unpacked", () => {
+    const sum = /platform=linux_x64 sum=([0-9a-f]{64})/.exec(readFileSync(SCRIPT, 'utf8'))?.[1];
+    const programs = {
+      uname: system('Linux', 'x86_64'),
+      curl: 'while [ "$1" != -o ]; do shift; done; echo other >"$2"',
+      sha256sum: `echo "${sum}  $1"`,
+    };
+    expectFailure(scanWith(programs), "couldn't unpack");
+  });
+
+  // As on a Mac: PATH has only the programs named here.
+  test('without sha256sum, shasum takes the checksum', () => {
+    const tools = join(repo, 'tools');
+    mkdirSync(tools);
+    for (const tool of ['bash', 'cut', 'dirname', 'git', 'mkdir', 'mktemp', 'rm']) {
+      const path = inRepo(['bash', '-c', `command -v ${tool}`]).output.trim();
+      symlinkSync(path, join(tools, tool));
+    }
+    const programs = {
+      uname: system('Darwin', 'arm64'),
+      curl: 'while [ "$1" != -o ]; do shift; done; echo other >"$2"',
+      shasum: 'echo "$1$2-by-shasum  $3"',
+    };
+    expectFailure(scanWith(programs, tools), 'got -a256-by-shasum)');
+  });
+
   test('a system without a pinned download', () => {
     expectFailure(scanWith({ uname: 'echo Plan9' }), 'Plan9');
   });
@@ -406,6 +478,10 @@ describe("when it can't scan", () => {
 
   test.each([
     ['ends with an error', 'echo broke; exit 1', 'exit 1: broke'],
+    ['ends with an error and says nothing', ': >report; exit 1', 'exit 1: it gave no reason'],
+    ['is killed', ': >report; kill -9 $$', 'exit 137: it gave no reason'],
+    ['does nothing', '', 'left no report'],
+    ['ends as if it found something and leaves no report', 'exit 10', 'left no report'],
     ['logs an error and ends with 0', 'echo broke >&2', 'exit 0: broke'],
   ])('a Gitleaks that %s', (_, text, why) => {
     const version = /^VERSION=(.+)$/m.exec(readFileSync(SCRIPT, 'utf8'))?.[1];

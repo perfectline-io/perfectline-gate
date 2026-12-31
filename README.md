@@ -95,13 +95,13 @@ parallel.
 
 Placeholders like `sk_test_123` in docs pass. The script blocks `.env` and `.env.*` by name, whatever they contain, and allows `.env.example`. On a hit it prints the file, the line and the rule, never the match, so the key doesn't end up in your scrollback or CI logs. Add a rule for your own vendor to `.gitleaks.toml`.
 
-**What it doesn't see.** Our rules for long values skip one with a dot, slash or plus sign in it. Lockfiles are skipped. Gitleaks skips binary files and some names (images, fonts, `node_modules`, `go.sum`, `jquery.js`, `.gitleaks.toml` and more; an SVG is read), passes a value that contains `false` or the whole alphabet, and reads a file over 100 KB in pieces, so it can miss a value on the border of two when there is no blank line near it. Only what is staged or tracked now is read, not the Git history.
+**What it doesn't see.** Our rules for long values skip one with a dot, slash or plus sign in it, one that comes after another word in the same quotes (`'Bearer …'`), and one that YAML puts on the next line without quotes (`token: >-`). Lockfiles are skipped. Gitleaks skips binary files and some names (images, fonts, `node_modules`, `go.sum`, `jquery.js`, `.gitleaks.toml` and more; an SVG is read), passes a value that contains `false` or the whole alphabet, and reads a file over 100 KB in pieces, so it can miss a value on the border of two when there is no blank line near it. Only what is staged or tracked now is read, not the Git history.
 
 **The first scan downloads Gitleaks 8.30.1**, about 8 MB with `curl` from its GitHub release, checks it against a checksum in the script, and keeps it with its licence in `~/.cache/gitleaks` (or in `gitleaks` under `XDG_CACHE_HOME`). `npm ci` doesn't download it. After that, scans need no network. Offline before the first scan, the commit is blocked with exit 2 and one line that says why: without a complete scan the script never passes. Gitleaks is under the [MIT licence](https://github.com/gitleaks/gitleaks/blob/v8.30.1/LICENSE); this repo holds no copy of it.
 
 **Windows and Mac are untried.** The script has a pinned download for both, on Intel and ARM, but it has only run on Linux. On Windows it needs Git Bash, or WSL, which counts as Linux.
 
-`npm run test:secrets` tests the scan itself. It takes about 15 seconds, so neither the hook nor CI runs it: run it when you change the script or `.gitleaks.toml`.
+`npm run test:secrets` tests the scan itself. It takes about 20 seconds, so neither the hook nor CI runs it: run it when you change the script or `.gitleaks.toml`. A copy has it only if you [take the tests along](#adapting-it-to-an-existing-repo).
 
 **Format and lint.** Biome formats and lints in one pass. `biome.json` uses the recommended rules plus
 a few strict ones: no unused imports or variables, no `any`, no non-null assertions, `import type` for
@@ -301,7 +301,7 @@ The scan can stop something that is no secret, such as the commit hash of a mode
    regexes = ['''^0123456789abcdef0123456789abcdef01234567$''']
    ```
 
-3. Stage both files and commit them together. If the scan now prints another rule for the same value, such as `generic-api-key`, add that rule to `targetRules` too: a value that two rules find needs both.
+3. Stage both files and commit them together. If the scan now prints another rule for the same value, such as `generic-api-key`, add that rule to `targetRules` too: a value that two rules find needs both, and most real hashes do.
 4. `Gate guard` fails on the pull request, because `.gitleaks.toml` is a protected file. A person looks at the value and comments `/allow` with the commit, as under [The gate guard](#the-gate-guard). An agent can propose an exception, but once `Gate guard` is required in your branch rules it can't merge one on its own.
 
 **All four parts have to be there.** With `paths` but no `targetRules`, Gitleaks skips the whole file, and a real key in it passes. Without `condition = "AND"`, the file alone is enough, and so is the value alone. Without `^` and `$`, a longer value that contains yours passes too. The scan doesn't refuse an exception that is too wide, so the person who allows it has to look at all four.
@@ -316,6 +316,7 @@ Then its `check-secrets.sh` is older than the scan with Gitleaks. To update it:
 2. If you added patterns of your own to `PATTERNS`, write each one as a rule in `.gitleaks.toml`, like the ones there.
 3. If your repo already has a `.gitleaks.toml`, keep it and merge our rules into it, with `useDefault = true` under `[extend]`.
 4. If you keep an older `guard/`, add `.gitleaks.toml` to `protected` in `guard.config.json`. Without that, anybody can add an exception.
+5. Leave the script `test:secrets` out, or take the tests along, as under [Adapting it to an existing repo](#adapting-it-to-an-existing-repo).
 
 ## Everyday notes
 
@@ -332,12 +333,16 @@ Then its `check-secrets.sh` is older than the scan with Gitleaks. To update it:
 
 ## Adapting it to an existing repo
 
-Copy `lefthook.yml`, `scripts/hooks/`, `.gitleaks.toml`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts, then adapt as below. If the repo already has a `.gitleaks.toml`, merge our rules into it. Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
+Copy `lefthook.yml`, `scripts/hooks/`, `.gitleaks.toml`, `guard/`, `guard.config.json`, the three files in `.github/workflows/` and the `package.json` scripts named in step 2, then adapt as below. If the repo already has a `.gitleaks.toml`, merge our rules into it.
+
+Leave out the scripts `prove`, `coverage:ratchet` and `test:secrets`: they need more than these files. To have the tests of the secrets scan too, take `test:secrets`, `scripts/check-secrets.test.ts` and the two lines with `mode === 'secrets'` in `vitest.config.ts`. They need Vitest, Biome and the example at the end of our `.gitleaks.toml`. Without the test file or those lines, `test:secrets` fails with "No test files found".
+
+Before turning the gate on, get the repo green: **a gate that starts red gets bypassed
 with `--no-verify` until people forget it exists.**
 
 1. **Pin and install**: `npm i -D --save-exact lefthook` (plus `@biomejs/biome` and
    `@vitest/coverage-v8` if you adopt them). Commit the lockfile.
-2. **Scripts**: add `prepare`, `typecheck`, `test:coverage`, `lint`, `check:secrets`, `check:commits`
+2. **Scripts**: add `prepare`, `typecheck`, `test:coverage`, `lint`, `check:secrets`, `check:commits`, `guard`, `old-tests`, `build`
    and `ci` from this `package.json`. If `prepare` already exists, append `&& lefthook install`.
    Where you already have a script for the same job, point the hook at yours.
 3. **Run each check on the whole repo** and fix or loosen until it passes:

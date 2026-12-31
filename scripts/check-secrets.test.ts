@@ -377,12 +377,14 @@ describe("when it can't scan", () => {
     const made = join(repo, 'made');
     program(join(made, exe), 'exit 0');
     writeFileSync(join(made, 'LICENSE'), 'MIT');
-    expect(inRepo(['tar', '-czf', 'made.tar.gz', '-C', made, exe, 'LICENSE']).exitCode).toBe(0);
+    expect(inRepo(['tar', '-czf', 'download', '-C', made, exe, 'LICENSE']).exitCode).toBe(0);
+    // Only unzip opens the Windows file, so a tar that tries has to fail.
+    if (exe.endsWith('.exe')) writeFileSync(join(repo, 'download'), 'a zip');
     const text = readFileSync(SCRIPT, 'utf8');
     const sum = new RegExp(`platform=${folder} sum=([0-9a-f]{64})`).exec(text)?.[1];
     const programs = {
       uname: system(name, cpu),
-      curl: `while [ "$1" != -o ]; do shift; done; cp "${repo}/made.tar.gz" "$2"`,
+      curl: `while [ "$1" != -o ]; do shift; done; cp "${repo}/download" "$2"`,
       sha256sum: `echo "${sum}  $1"`,
       unzip: `while [ "$1" != -d ]; do shift; done; cp "${made}"/* "$2"`,
     };

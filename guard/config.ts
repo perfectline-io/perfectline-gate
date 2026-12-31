@@ -269,7 +269,7 @@ function compareConfig(file: ChangedFile): Finding[] {
   if (/(?:^|\/)tsconfig[^/]*\.json$/.test(file.path)) {
     return isNew ? [] : compareJson(file, compareTsconfig);
   }
-  if (/(?:^|\/)biome\.jsonc?$/.test(file.path)) {
+  if (/(?:^|\/)\.?biome\.jsonc?$/.test(file.path)) {
     return isNew
       ? [needsPerson(file.path, 'A new lint config can override the one above it.')]
       : compareJson(file, compareBiome);

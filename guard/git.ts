@@ -5,9 +5,14 @@ import type { ChangedFile } from './types.ts';
 
 export type Git = (...args: string[]) => string;
 
-export function gitIn(folder: string): Git {
+export function gitIn(folder: string, variables: Record<string, string> = {}): Git {
   return (...args) =>
-    execFileSync('git', args, { cwd: folder, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+    execFileSync('git', args, {
+      cwd: folder,
+      encoding: 'utf8',
+      maxBuffer: 512 * 1024 * 1024,
+      env: { ...process.env, ...variables },
+    });
 }
 
 interface Entry {

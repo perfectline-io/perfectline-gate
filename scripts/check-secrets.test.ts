@@ -242,7 +242,8 @@ describe('what passes', () => {
 
   test('a lockfile, and a file that the commit deletes', () => {
     const line = `token = "${value(40)}"`;
-    for (const lockfile of ['bun.lock', 'package-lock.json', 'pnpm-lock.yaml', 'bun.lockb']) {
+    // Not package-lock.json: Gitleaks skips that one by itself.
+    for (const lockfile of ['bun.lock', 'my-lock.json', 'my-lock.yaml', 'bun.lockb']) {
       expect(scanText(line, lockfile).exitCode).toBe(0);
     }
     stage('gone.ts', line);

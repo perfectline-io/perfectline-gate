@@ -55,8 +55,17 @@ function withoutComments(source: string): string {
     .trim();
 }
 
+/** In TOML a line break ends a comment, so it counts: what stood behind a `#` can become live. */
+function withoutTomlComments(source: string): string {
+  return source
+    .replace(/^\s*#.*$/gm, '')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim();
+}
+
 function compareThresholds(path: string, before: string, after: string): Finding[] {
-  const [old, now] = [withoutComments(before), withoutComments(after)];
+  const plain = path.endsWith('.toml') ? withoutTomlComments : withoutComments;
+  const [old, now] = [plain(before), plain(after)];
   const shape = (text: string) => text.replace(THRESHOLD, '$1$2N');
   if (shape(old) !== shape(now)) {
     return [

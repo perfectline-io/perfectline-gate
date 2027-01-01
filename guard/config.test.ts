@@ -85,12 +85,17 @@ it.each([
   'prepare',
   'postprepare',
   'dependencies',
-])('asks a person, once, about a new %s script', (name) => {
-  const old = name === 'prepare' ? {} : { prepare: 'lefthook install' };
-  const after = { scripts: { ...old, [name]: 'node x.js' } };
-  expect(rulesOf('package.json', { scripts: old }, after)).toEqual(['gate-changed']);
-  expect(rulesOf('packages/a/package.json', null, after)).toContain('gate-changed');
+])('asks a person about a new %s script', (name) => {
+  const after = { scripts: { [name]: 'node x.js' } };
+  expect(rulesOf('package.json', {}, after)).toEqual(['gate-changed']);
+  expect(rulesOf('packages/a/package.json', null, after)).toEqual(['gate-changed']);
   expect(rulesOf('package.json', after, after)).toEqual([]);
+});
+
+it('asks once when a new script wraps one that runs during the install', () => {
+  const scripts = { prepare: 'lefthook install' };
+  const after = { scripts: { ...scripts, preprepare: 'node x.js' } };
+  expect(rulesOf('package.json', { scripts }, after)).toEqual(['gate-changed']);
 });
 
 it.each(['postcss', 'workspaces', 'pnpm', 'patchedDependencies', 'trustedDependencies'])(
@@ -136,3 +141,14 @@ it.each(['5.1.3', '^5.1.3', '~5.1', '>=5 <6 || 7.x', '*', 'latest', '6.0.0-beta.
     expect(inKind('devDependencies', version)).toEqual([]);
   },
 );
+
+const BUNFIG = '[test]\n# before each run: preload = ["./p.ts"]\ncoverageThreshold = 0.9\n';
+it.each([
+  ['a setting comes out of a comment', BUNFIG.replace('run: ', 'run:\n'), ['gate-changed']],
+  ['a setting appears', `preload = ["./p.ts"]\n${BUNFIG}`, ['gate-changed']],
+  ['the floor falls', BUNFIG.replace('0.9', '0.5'), ['threshold-lowered']],
+  ['the floor rises', BUNFIG.replace('0.9', '0.95'), []],
+  ['only a comment changes', BUNFIG.replace('before each run', 'why'), []],
+])('reads bunfig.toml as TOML: %s', (_name, after, expected) => {
+  expect(rulesOf('bunfig.toml', BUNFIG, after)).toEqual(expected);
+});

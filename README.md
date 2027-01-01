@@ -37,34 +37,35 @@ To start your own project from it, replace `src/` with your code, rename the pac
 `scripts/prove.sh` copies the repo (minus `.gitignore`'d files) into a temp folder, runs `git init` and
 `npm ci` there, and then:
 
-| Step                                                                    | Expected                                      |
-| ----------------------------------------------------------------------- | --------------------------------------------- |
-| a good first commit                                                     | accepted                                      |
-| `git commit -a` with a good change                                      | accepted                                      |
-| a commit from a worktree, with a test that runs git                     | accepted, the repository's settings unchanged |
-| commit message `updated stuff`                                          | blocked by `conventional-commit`              |
-| a commit message that is only `#` comments                              | blocked by `conventional-commit`              |
-| `git commit -v` of a 30,000-line file, good message                     | accepted                                      |
-| a file holding a fake AWS key                                           | blocked by `secrets`                          |
-| a 40-character token of no known provider                               | blocked by `secrets`                          |
-| the same token on the line after its name                               | blocked by `secrets`                          |
-| a staged `.env`                                                         | blocked by `secrets`                          |
-| a model's commit hash named `tokenizer`                                 | blocked by `secrets`                          |
-| the same hash, with an exception in `.gitleaks.toml`                    | accepted, and `npm run guard` asks a person   |
-| another token in the file that has the exception                        | blocked by `secrets`                          |
-| `const x: number = '-'`                                                 | blocked by `typecheck`                        |
-| a test changed to fail                                                  | blocked by `test`                             |
-| a new file with no tests                                                | blocked by `test` (coverage under the floor)  |
-| `export const X="-"` (badly formatted)                                  | accepted, and the committed file is formatted |
-| `npm run ci` on the good history                                        | passes                                        |
-| `npm run check:commits -- nosuch..HEAD`                                 | fails (a range git can't resolve)             |
-| a bad message, a secret, a long token, a type error, with `--no-verify` | `npm run ci` fails on each                    |
-| `npm run test:secrets`, the tests of the secrets scan                   | passes                                        |
-| a harmless new line in `.gitignore`                                     | `npm run guard` accepts it                    |
-| a committed file that a new line in `.gitignore` names                  | the linter skips it, `npm run guard` doesn't  |
-| a `lefthook-local.yml` that skips everything                            | the hooks are off, `npm run guard` refuses it |
-| a test's exact assertion replaced by `toBeDefined()`                    | the hooks accept it, `npm run guard` doesn't  |
-| an expected value edited along with the code                            | `npm run old-tests` reports it, and exits 0   |
+| Step                                                                    | Expected                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------- |
+| a good first commit                                                     | accepted                                                      |
+| `git commit -a` with a good change                                      | accepted                                                      |
+| a commit from a worktree, with a test that runs git                     | accepted, the repository's settings unchanged                 |
+| commit message `updated stuff`                                          | blocked by `conventional-commit`                              |
+| a commit message that is only `#` comments                              | blocked by `conventional-commit`                              |
+| `git commit -v` of a 30,000-line file, good message                     | accepted                                                      |
+| a file holding a fake AWS key                                           | blocked by `secrets`                                          |
+| a 40-character token of no known provider                               | blocked by `secrets`                                          |
+| the same token on the line after its name                               | blocked by `secrets`                                          |
+| a staged `.env`                                                         | blocked by `secrets`                                          |
+| a model's commit hash named `tokenizer`                                 | blocked by `secrets`                                          |
+| the same hash, with an exception in `.gitleaks.toml`                    | accepted, and `npm run guard` asks a person                   |
+| another token in the file that has the exception                        | blocked by `secrets`                                          |
+| `const x: number = '-'`                                                 | blocked by `typecheck`                                        |
+| a test changed to fail                                                  | blocked by `test`                                             |
+| a new file with no tests                                                | blocked by `test` (coverage under the floor)                  |
+| `export const X="-"` (badly formatted)                                  | accepted, and the committed file is formatted                 |
+| `npm run ci` on the good history                                        | passes                                                        |
+| `npm run check:commits -- nosuch..HEAD`                                 | fails (a range git can't resolve)                             |
+| a bad message, a secret, a long token, a type error, with `--no-verify` | `npm run ci` fails on each                                    |
+| `npm run test:secrets`, the tests of the secrets scan                   | passes                                                        |
+| a harmless new line in `.gitignore`                                     | `npm run guard` accepts it                                    |
+| a committed file that a new line in `.gitignore` names                  | the linter skips it, `npm run guard` doesn't                  |
+| a `lefthook-local.yml` that skips everything                            | the hooks are off, `npm run guard` refuses it                 |
+| an `.npmrc` that gives every script to `true`                           | a type error passes `npm run typecheck`, the guard refuses it |
+| a test's exact assertion replaced by `toBeDefined()`                    | the hooks accept it, `npm run guard` doesn't                  |
+| an expected value edited along with the code                            | `npm run old-tests` reports it, and exits 0                   |
 
 Each blocked step also checks that the _right_ gate blocked it, by looking for that gate's message. The
 script prints PASS/FAIL per step, exits 0 only if every step went as expected, and removes its temp
@@ -177,7 +178,7 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 | `test-only-path`    | code that asks whether a test is running, with `process.env.VITEST` for example                                                                                                                                                                                                                                     |
 | `threshold-lowered` | a coverage floor goes down (going up is fine)                                                                                                                                                                                                                                                                       |
 | `rule-weakened`     | a strict compiler option or lint rule is relaxed, or fewer files are checked, also because a `.gitignore` names a file that git keeps                                                                                                                                                                               |
-| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes, or a `lefthook-local.yml` or an `.ignore` appears. The guard can't judge these, so a person has to                                                                                                                                              |
+| `gate-changed`      | a workflow, a hook, an existing script or the guard itself changes, or a `lefthook-local.yml` or an `.ignore` appears, or a [settings file](#settings-files-that-switch-checks-off) such as `.npmrc` changes. The guard can't judge these, so a person has to                                                       |
 
 **Switch it on.**
 
@@ -208,7 +209,7 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
 **Allow a change.** Somebody with write access comments `/allow` and the commit, for example `/allow 1a2b3c4d5e6f`; the failed status shows the exact line. It counts for that commit only, so a new push asks again. Edited comments don't count.
 
-**See it before you push:** `npm run guard`, or `npm run guard -- main my-branch`.
+**See it before you push:** `npm run guard`, or `npm run guard -- main my-branch`. When the change has an `.npmrc` in it, run `node guard/main.ts` instead: that file can switch off `npm run guard` too. On GitHub the guard doesn't go through npm.
 
 **Settings** are in `guard.config.json`: `protected` lists more files that always need a person, `tests` says which files your test runner runs (keep it the same as `include` in `vitest.config.ts`), and `agents` lists accounts whose `/allow` never counts.
 
@@ -221,7 +222,20 @@ CI runs the workflow file of the pull request itself, so a pull request can edit
 
 **`lefthook-local.yml`** and its other names (`.lefthook-local.toml`, `.config/lefthook-local.json` and so on) belong on one machine: name yours in `.git/info/exclude`. Committed, it can switch off the hooks of everybody who pulls it.
 
-**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, or its `guard/settings.ts` doesn't name `.gitleaks.toml`, it is older than this: copy `guard/` again, or add these to `protected`: `.gitleaks.toml`, `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore` and `**/.biome.json*`. With `**/.gitignore` in that list, every change to one needs a person.
+#### Settings files that switch checks off
+
+With the one line `script-shell=/usr/bin/true` in an `.npmrc`, `npm run` gives every script to a program that does nothing and succeeds: lint, types, tests and build are green, and none of them ran. Other files can do the same to one check or to all. So each of these needs a person:
+
+- **Any change to what a package manager reads:** `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `pnpm-workspace.yaml` and `.pnpmfile.*`, in every folder. In `bunfig.toml`, anything but a higher coverage floor or a comment on a line of its own.
+- **Whatever starts to run during the install:** a new script named `preinstall`, `install`, `postinstall`, `prepublish`, `prepare` or `dependencies`, or one that npm runs before or after `prepare`, and any change to a `binding.gyp`. It could write that `.npmrc` itself.
+- **Any change to a PostCSS config:** `postcss.config.*`, `.postcssrc*` or `postcss` in `package.json`. Vitest loads it before the tests, and it can end the run as a success.
+- **Any change to a `.gitattributes`.** Git can check a file out in an encoding that Biome can't read, and Biome then skips the file.
+- **In `biome.json`**, a change to the formatter, to the assist, or to the settings of one language, where the linter can be off for that language only.
+- **In a `tsconfig.json` that was there before**, an option that the guard doesn't know as harmless. `outDir` is one: the compiler leaves that folder out of what it checks.
+- **In `package.json`**, a dependency of any kind that is a path, an address or an archive, `workspace:*` too, and a change to `workspaces`, `pnpm`, `patchedDependencies` or `trustedDependencies`.
+- **A new `npm-shrinkwrap.json`**, because npm then installs from it and not from `package-lock.json`.
+
+**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, or its `guard/settings.ts` doesn't name `.gitleaks.toml` and `.npmrc`, it is older than this: copy `guard/` again, or add these to `protected`: `.gitleaks.toml`, `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore`, `**/.biome.json*`, `**/biome.json*`, `**/tsconfig*.json`, `**/.npmrc`, `**/.yarnrc*`, `**/pnpm-workspace.yaml`, `**/.pnpmfile.*`, `**/bunfig.toml`, `**/binding.gyp`, `**/.gitattributes`, `**/postcss.config.*`, `**/.postcssrc*` and `**/package.json`. Every change to one of these then needs a person, a new version number in `package.json` too.
 
 ### The old tests, against the new code
 
@@ -273,9 +287,18 @@ It runs the pull request's code, so it has a job of its own with a read-only tok
 
 **What the guard is known to miss:** assertions in a callback that never runs, a method replaced with `vi.spyOn` or a hand-made stand-in, a stand-in for your own module when code changed too, `any` smuggled in through another type or `as never`, a changed snapshot (the old tests do run those), and helpers that your tests share when they aren't test files themselves. The old tests show some of these.
 
-**What it asks about although it is honest:** a feature removed with its tests, an improved hook or workflow, a cast you do need. That takes one comment. In 1,362 real commits of seven of our own repos, 14% would have needed one.
+**It also stays green with these, so look at them yourself:**
 
-**What they support:** the guard reads tests written with Vitest, Jest, `bun:test` or Playwright, and settings of Biome, TypeScript, Vitest and Bun; other config files can be listed under `protected`. It doesn't support GitHub's merge queue yet. The old tests need Vitest.
+- **A changed `package-lock.json`.** It can put another program in the place of Biome or Vitest, and the install accepts it. Look at it whenever it changes, above all at a `resolved` address that isn't your registry's and at a missing `integrity`.
+- **A file that Biome skips:** in a folder named `build`, larger than 1 MB, or not valid UTF-8.
+- **Code that the compiler doesn't check:** a `.js` file, or a `.ts` file in a new folder that `include` in `tsconfig.json` doesn't name and that nothing imports.
+- **A `.d.ts` file that declares a module without types.** Everything imported from it is then `any`.
+- **Code that changes a check while it runs.** A test can write an `.npmrc`, and the build after it is green without building.
+- **Vitest settings in a `vite.config.ts`.** Name that file in `protected` if yours stand there.
+
+**What it asks about although it is honest:** a feature removed with its tests, an improved hook or workflow, a cast you do need. That takes one comment. In 1,362 real commits of seven of our own repos, 14% would have needed one. The rules for [settings files](#settings-files-that-switch-checks-off) came later: in 314 commits of six of our repos they raised it from 55 to 56, for a new package named with `workspace:*`.
+
+**What they support:** the guard reads tests written with Vitest, Jest, `bun:test` or Playwright, and settings of Biome, TypeScript, Vitest, PostCSS, npm, pnpm, Yarn and Bun; other config files can be listed under `protected`. It doesn't support GitHub's merge queue yet. The old tests need Vitest.
 
 ## Escape hatches
 

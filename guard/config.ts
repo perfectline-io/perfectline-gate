@@ -96,6 +96,13 @@ const TS_LOOSE = new Set(
   'skipLibCheck skipDefaultLibCheck allowUnreachableCode allowUnusedLabels noCheck'.split(' '),
 );
 
+/** No mistake in the code can hide behind these. Any other option needs a person. */
+const TS_HARMLESS = new Set(
+  `target module lib jsx sourceMap inlineSourceMap inlineSources declaration declarationMap
+  removeComments importHelpers newLine pretty esModuleInterop allowSyntheticDefaultImports
+  experimentalDecorators emitDecoratorMetadata`.split(/\s+/),
+);
+
 function compareTsconfig(path: string, before: Json, after: Json): Finding[] {
   const old = asObject(before.compilerOptions);
   const now = asObject(after.compilerOptions);
@@ -103,8 +110,15 @@ function compareTsconfig(path: string, before: Json, after: Json): Finding[] {
   for (const option of new Set([...Object.keys(old), ...Object.keys(now)])) {
     const wasStrict = TS_STRICT.has(option) && old[option] !== false && now[option] !== true;
     const nowLoose = TS_LOOSE.has(option) && now[option] === true;
-    if (!same(old[option], now[option]) && (wasStrict || nowLoose)) {
+    if (same(old[option], now[option])) {
+      continue;
+    }
+    if (wasStrict || nowLoose) {
       findings.push(weakened(path, `The compiler option ${option} is less strict.`));
+    } else if (![TS_STRICT, TS_LOOSE, TS_HARMLESS].some((known) => known.has(option))) {
+      findings.push(
+        needsPerson(path, `The compiler option ${option} can change what is type-checked.`),
+      );
     }
   }
   const fewer = asList(before.include).some((glob) => !asList(after.include).includes(glob));
@@ -182,22 +196,19 @@ function compareBiome(path: string, before: Json, after: Json): Finding[] {
   if (excluded || dropped || (oldIncludes.length === 0 && newIncludes.length > 0)) {
     findings.push(weakened(path, 'Fewer files are linted.'));
   }
+  // What is compared above is taken out. Everything else counts, also a part of Biome that is
+  // switched off for one language.
   const rest = (config: Json) => {
-    const {
-      formatter: _f,
-      $schema: _s,
-      linter: _l,
-      files: _i,
-      assist: _a,
-      javascript: _j,
-      ...left
-    } = config;
-    const { rules, enabled: _e, ...linter } = asObject(config.linter);
-    const { includes: _n, ...files } = asObject(config.files);
-    return [left, linter, files, asObject(rules).preset, asObject(rules).recommended];
+    const { $schema: _s, linter, files, formatter, assist, ...left } = config;
+    const { rules, enabled: _l, ...lintSettings } = asObject(linter);
+    const { includes: _i, ...fileSettings } = asObject(files);
+    const { enabled: _f, ...format } = asObject(formatter);
+    const { enabled: _a, ...assists } = asObject(assist);
+    const { preset, recommended } = asObject(rules);
+    return [left, lintSettings, fileSettings, format, assists, preset, recommended];
   };
   if (!same(rest(before), rest(after))) {
-    findings.push(needsPerson(path, 'Overrides or other lint settings changed.'));
+    findings.push(needsPerson(path, 'Overrides or other settings of Biome changed.'));
   }
   return findings;
 }
@@ -214,16 +225,41 @@ const PACKAGE_CONFIG = [
   'husky',
   'overrides',
   'resolutions',
+  'postcss',
+  'workspaces',
+  // Settings of pnpm and Bun: other packages in place of the named ones, and who runs on install.
+  'pnpm',
+  'patchedDependencies',
+  'trustedDependencies',
 ];
-const FROM_ELSEWHERE = /^(?:npm:|file:|link:|git|https?:|github:|[\w-]+\/)/;
+/** npm runs these by itself during `npm ci`, before any check. */
+const ON_INSTALL = new Set(
+  'preinstall install postinstall prepublish preprepare prepare postprepare dependencies'.split(
+    ' ',
+  ),
+);
+const DEPENDENCIES = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+];
+/** An address, a path or an archive. A version or a tag such as `latest` has none of these. */
+const FROM_ELSEWHERE = /[:/\\]|^\s*[.~]{1,2}$|\.(?:tgz|tar|tar\.gz)\s*$/i;
+
+function newInstallScripts(path: string, old: Json, now: Json): Finding[] {
+  return Object.keys(now)
+    .filter((name) => ON_INSTALL.has(name) && !(name in old))
+    .map((name) => needsPerson(path, `The new script "${name}" runs during the install.`));
+}
 
 function comparePackage(path: string, before: Json, after: Json): Finding[] {
   const [old, now] = [asObject(before.scripts), asObject(after.scripts)];
-  const findings: Finding[] = [];
+  const findings = newInstallScripts(path, old, now);
   for (const name of new Set([...Object.keys(old), ...Object.keys(now)])) {
     // npm runs `pretest` before `test`, so a new one changes what `test` does.
     const wraps = /^(?:pre|post)/.test(name) && name.replace(/^(?:pre|post)/, '') in now;
-    if (old[name] !== now[name] && (name in old || wraps)) {
+    if (old[name] !== now[name] && (name in old || (wraps && !ON_INSTALL.has(name)))) {
       findings.push(needsPerson(path, `The script "${name}" does something else, or is gone.`));
     }
   }
@@ -232,7 +268,7 @@ function comparePackage(path: string, before: Json, after: Json): Finding[] {
       findings.push(needsPerson(path, `The settings under "${key}" changed.`));
     }
   }
-  for (const kind of ['dependencies', 'devDependencies']) {
+  for (const kind of DEPENDENCIES) {
     const versions = asObject(before[kind]);
     for (const [name, version] of Object.entries(asObject(after[kind]))) {
       if (versions[name] !== version && FROM_ELSEWHERE.test(String(version))) {
@@ -275,7 +311,12 @@ function compareConfig(file: ChangedFile): Finding[] {
       : compareJson(file, compareBiome);
   }
   if (/(?:^|\/)package\.json$/.test(file.path)) {
-    return isNew ? [] : compareJson(file, comparePackage);
+    return isNew
+      ? newInstallScripts(file.path, {}, asObject(readJson(file.after)?.scripts))
+      : compareJson(file, comparePackage);
+  }
+  if (isNew && file.path === 'npm-shrinkwrap.json') {
+    return [needsPerson(file.path, 'npm installs from this file instead of package-lock.json.')];
   }
   return [];
 }

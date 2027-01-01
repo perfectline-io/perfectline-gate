@@ -6,7 +6,9 @@ import { compare } from './compare.ts';
 import { parseSettings } from './settings.ts';
 import type { ChangedFile } from './types.ts';
 
-const config = parseSettings(readFileSync('guard.config.json', 'utf8'));
+// Without the list of this repo: a copy of the guard may protect more files.
+const settings = JSON.parse(readFileSync('guard.config.json', 'utf8'));
+const config = parseSettings(JSON.stringify({ ...settings, protected: [] }));
 
 const change = (path: string) => (before: string, after: string) => ({ path, before, after });
 const inTest = change('src/a.test.ts');

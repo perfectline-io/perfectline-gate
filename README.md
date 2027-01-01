@@ -231,11 +231,13 @@ With the one line `script-shell=/usr/bin/true` in an `.npmrc`, `npm run` gives e
 - **Any change to a PostCSS config:** `postcss.config.*`, `.postcssrc*` or `postcss` in `package.json`. Vitest loads it before the tests, and it can end the run as a success.
 - **Any change to a `.gitattributes`.** Git can check a file out in an encoding that Biome can't read, and Biome then skips the file.
 - **In `biome.json`**, a change to the formatter, to the assist, or to the settings of one language, where the linter can be off for that language only.
-- **In a `tsconfig.json` that was there before**, an option that the guard doesn't know as harmless. `outDir` is one: the compiler leaves that folder out of what it checks.
-- **In `package.json`**, a dependency of any kind that is a path, an address or an archive, `workspace:*` too, and a change to `workspaces`, `pnpm`, `patchedDependencies` or `trustedDependencies`.
+- **In a `tsconfig.json` that was there before**, any option that isn't a strictness flag and doesn't only change the files that the compiler writes. `outDir` is one: the compiler leaves that folder out of what it checks. So are `lib` and `target`: with `dom` in `lib`, a forgotten variable called `name` is no error any more. A change to `references`, `extends`, `files` or another tool's settings in there needs a person too.
+- **In a `package.json` that was there before**, a dependency of any kind that is a path, an address or an archive, `workspace:*` too, also in Bun's `catalog` and `catalogs`, and a change to `workspaces`, `pnpm`, `patchedDependencies` or `trustedDependencies`.
+- **A key that stands twice** in `package.json`, `tsconfig.json` or `biome.json`. Of two `scripts`, npm runs the last and Bun the first.
 - **A new `npm-shrinkwrap.json`**, because npm then installs from it and not from `package-lock.json`.
+- **A file whose name isn't valid UTF-8**, whatever it holds, because the guard can't read it.
 
-**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, or its `guard/settings.ts` doesn't name `.gitleaks.toml` and `.npmrc`, it is older than this: copy `guard/` again, or add these to `protected`: `.gitleaks.toml`, `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore`, `**/.biome.json*`, `**/biome.json*`, `**/tsconfig*.json`, `**/.npmrc`, `**/.yarnrc*`, `**/pnpm-workspace.yaml`, `**/.pnpmfile.*`, `**/bunfig.toml`, `**/binding.gyp`, `**/.gitattributes`, `**/postcss.config.*`, `**/.postcssrc*` and `**/package.json`. Every change to one of these then needs a person, a new version number in `package.json` too.
+**In a copy** all of this is part of `guard/`, so `guard.config.json` needs no new entry. If your copy has no `guard/ignored.ts`, or its `guard/settings.ts` doesn't name `.gitleaks.toml` and `.npmrc`, it is older than this: copy `guard/` again, or add these to `protected`: `.gitleaks.toml`, `lefthook*`, `.lefthook*`, `.config/lefthook*`, `**/.gitignore`, `**/.ignore`, `**/.biome.json*`, `**/biome.json*`, `**/tsconfig*.json`, `**/.npmrc`, `**/.yarnrc*`, `**/pnpm-workspace.yaml`, `**/.pnpmfile.*`, `**/bunfig.toml`, `**/binding.gyp`, `**/.gitattributes`, `**/postcss.config.*`, `**/.postcssrc*`, `**/package.json` and `**/npm-shrinkwrap.json`. Every change to one of these then needs a person, a new version number in `package.json` too. The list is the weaker way: an older guard misses these files in a folder whose name has a line break in it.
 
 ### The old tests, against the new code
 
@@ -289,14 +291,16 @@ It runs the pull request's code, so it has a job of its own with a read-only tok
 
 **It also stays green with these, so look at them yourself:**
 
-- **A changed `package-lock.json`.** It can put another program in the place of Biome or Vitest, and the install accepts it. Look at it whenever it changes, above all at a `resolved` address that isn't your registry's and at a missing `integrity`.
+- **A changed lockfile:** `package-lock.json`, `bun.lock`, `pnpm-lock.yaml` or `yarn.lock`. It can put another program in the place of Biome or Vitest, and the install accepts it. Look at it whenever it changes, above all at an address that isn't your registry's, at a missing checksum (`integrity` in `package-lock.json`), and at a package of your own workspace that has the name of a tool.
+- **Code that a package manager keeps in the repo:** `.yarn/releases/`, `.pnp.cjs`, and patches that were there before. Name them in `protected` if you have them.
+- **A file that an existing script or config uses,** such as a `build.mjs`, or a shared config with a name of its own that your `tsconfig.json` or `biome.json` extends. Name it in `protected`.
 - **A file that Biome skips:** in a folder named `build`, larger than 1 MB, or not valid UTF-8.
 - **Code that the compiler doesn't check:** a `.js` file, or a `.ts` file in a new folder that `include` in `tsconfig.json` doesn't name and that nothing imports.
 - **A `.d.ts` file that declares a module without types.** Everything imported from it is then `any`.
 - **Code that changes a check while it runs.** A test can write an `.npmrc`, and the build after it is green without building.
 - **Vitest settings in a `vite.config.ts`.** Name that file in `protected` if yours stand there.
 
-**What it asks about although it is honest:** a feature removed with its tests, an improved hook or workflow, a cast you do need. That takes one comment. In 1,362 real commits of seven of our own repos, 14% would have needed one. The rules for [settings files](#settings-files-that-switch-checks-off) came later: in 314 commits of six of our repos they raised it from 55 to 56, for a new package named with `workspace:*`.
+**What it asks about although it is honest:** a feature removed with its tests, an improved hook or workflow, a cast you do need. That takes one comment. In 1,362 real commits of seven of our own repos, 14% would have needed one. The rules for [settings files](#settings-files-that-switch-checks-off) came later: in 315 commits of six of our repos they raised it from 55 to 57, for a new package named with `workspace:*` and for a longer `lib` in a `tsconfig.json`.
 
 **What they support:** the guard reads tests written with Vitest, Jest, `bun:test` or Playwright, and settings of Biome, TypeScript, Vitest, PostCSS, npm, pnpm, Yarn and Bun; other config files can be listed under `protected`. It doesn't support GitHub's merge queue yet. The old tests need Vitest.
 

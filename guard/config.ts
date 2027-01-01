@@ -14,10 +14,24 @@ function readJson(source: string | null): Json | undefined {
   const { comments } = mask(source);
   const withoutComments = [...source].map((c, i) => (comments[i]?.trim() ? ' ' : c)).join('');
   try {
-    return asObject(JSON.parse(withoutComments.replace(/,(\s*[}\]])/g, '$1')));
+    const value: unknown = JSON.parse(withoutComments.replace(/,(\s*[}\]])/g, '$1'));
+    return keysIn(value) === keysWritten(withoutComments) ? asObject(value) : undefined;
   } catch {
     return undefined;
   }
+}
+
+/** Of two keys with the same name, JSON.parse takes the last. Bun can take the first. */
+function keysIn(value: unknown): number {
+  if (typeof value !== 'object' || value === null) {
+    return 0;
+  }
+  const own = Array.isArray(value) ? 0 : Object.keys(value).length;
+  return Object.values(value).reduce((sum: number, inner) => sum + keysIn(inner), own);
+}
+
+function keysWritten(json: string): number {
+  return [...json.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)].filter(([, colon]) => colon).length;
 }
 
 function asObject(value: unknown): Json {
@@ -100,16 +114,13 @@ const TS_STRICT = new Set(
   exactOptionalPropertyTypes noPropertyAccessFromIndexSignature forceConsistentCasingInFileNames
   isolatedModules verbatimModuleSyntax erasableSyntaxOnly`.split(/\s+/),
 );
-/** Off is stricter. */
+/** Off is stricter. Without a value, some of these only hint at what `false` makes an error. */
 const TS_LOOSE = new Set(
   'skipLibCheck skipDefaultLibCheck allowUnreachableCode allowUnusedLabels noCheck'.split(' '),
 );
-
-/** No mistake in the code can hide behind these. Any other option needs a person. */
-const TS_HARMLESS = new Set(
-  `target module lib jsx sourceMap inlineSourceMap inlineSources declaration declarationMap
-  removeComments importHelpers newLine pretty esModuleInterop allowSyntheticDefaultImports
-  experimentalDecorators emitDecoratorMetadata`.split(/\s+/),
+/** These only change the files that the compiler writes. Any other option needs a person. */
+const TS_OUTPUT = new Set(
+  'sourceMap inlineSourceMap inlineSources declarationMap removeComments newLine pretty'.split(' '),
 );
 
 function compareTsconfig(path: string, before: Json, after: Json): Finding[] {
@@ -118,13 +129,13 @@ function compareTsconfig(path: string, before: Json, after: Json): Finding[] {
   const findings: Finding[] = [];
   for (const option of new Set([...Object.keys(old), ...Object.keys(now)])) {
     const wasStrict = TS_STRICT.has(option) && old[option] !== false && now[option] !== true;
-    const nowLoose = TS_LOOSE.has(option) && now[option] === true;
+    const nowLoose = TS_LOOSE.has(option) && old[option] !== true && now[option] !== false;
     if (same(old[option], now[option])) {
       continue;
     }
     if (wasStrict || nowLoose) {
       findings.push(weakened(path, `The compiler option ${option} is less strict.`));
-    } else if (![TS_STRICT, TS_LOOSE, TS_HARMLESS].some((known) => known.has(option))) {
+    } else if (![TS_STRICT, TS_LOOSE, TS_OUTPUT].some((known) => known.has(option))) {
       findings.push(
         needsPerson(path, `The compiler option ${option} can change what is type-checked.`),
       );
@@ -133,12 +144,20 @@ function compareTsconfig(path: string, before: Json, after: Json): Finding[] {
   const fewer = asList(before.include).some((glob) => !asList(after.include).includes(glob));
   const newlyLimited = before.include === undefined && after.include !== undefined;
   const more = asList(after.exclude).some((glob) => !asList(before.exclude).includes(glob));
-  if (fewer || newlyLimited || more) {
+  // Without a list of its own, the compiler leaves out its output folder, which may hold code.
+  const byDefault = before.exclude !== undefined && after.exclude === undefined;
+  if (fewer || newlyLimited || more || byDefault) {
     findings.push(weakened(path, 'Fewer files are type-checked.'));
   }
-  if (!same(before.extends, after.extends) || !same(before.files, after.files)) {
+  // `extends`, `files`, `references`, and the settings of other tools.
+  const rest = ({ $schema: _s, compilerOptions: _c, include: _i, exclude: _e, ...left }: Json) =>
+    left;
+  if (!same(rest(before), rest(after))) {
     findings.push(
-      needsPerson(path, 'It extends another config, or lists other files, than before.'),
+      needsPerson(
+        path,
+        'It extends another config, or names other files or projects, than before.',
+      ),
     );
   }
   return findings;
@@ -252,9 +271,19 @@ const DEPENDENCIES = [
   'devDependencies',
   'optionalDependencies',
   'peerDependencies',
+  'catalog',
 ];
 /** An address, a path or an archive. A version or a tag such as `latest` has none of these. */
 const FROM_ELSEWHERE = /[:/\\]|^\s*[.~]{1,2}$|\.(?:tgz|tar|tar\.gz)\s*$/i;
+
+/** Every list of packages in a package.json. Bun takes versions from `catalog` and `catalogs`. */
+function packageLists(json: Json): [string, Json][] {
+  const named = Object.entries(asObject(json.catalogs)).map(([name, list]): [string, Json] => [
+    `catalogs.${name}`,
+    asObject(list),
+  ]);
+  return [...DEPENDENCIES.map((kind): [string, Json] => [kind, asObject(json[kind])]), ...named];
+}
 
 function newInstallScripts(path: string, old: Json, now: Json): Finding[] {
   return Object.keys(now)
@@ -277,9 +306,10 @@ function comparePackage(path: string, before: Json, after: Json): Finding[] {
       findings.push(needsPerson(path, `The settings under "${key}" changed.`));
     }
   }
-  for (const kind of DEPENDENCIES) {
-    const versions = asObject(before[kind]);
-    for (const [name, version] of Object.entries(asObject(after[kind]))) {
+  const lists = new Map(packageLists(before));
+  for (const [kind, packages] of packageLists(after)) {
+    const versions = lists.get(kind) ?? {};
+    for (const [name, version] of Object.entries(packages)) {
       if (versions[name] !== version && FROM_ELSEWHERE.test(String(version))) {
         findings.push(needsPerson(path, `${name} doesn't come from its usual place.`));
       }
@@ -340,9 +370,12 @@ export function compareConfigs(files: ChangedFile[], config: GuardConfig): Findi
           { path: file.path, before: null, after: file.after },
         ],
   );
-  return places.flatMap((file) =>
-    config.protected.some((glob) => matchesGlob(file.path, glob))
+  return places.flatMap((file) => {
+    if (file.path.includes('\uFFFD')) {
+      return [needsPerson(file.path, "Its name isn't valid UTF-8, so the guard can't read it.")];
+    }
+    return config.protected.some((glob) => matchesGlob(file.path, glob))
       ? [needsPerson(file.path, 'This file is part of the checks.')]
-      : compareConfig(file),
-  );
+      : compareConfig(file);
+  });
 }

@@ -368,7 +368,10 @@ describe('honest work passes', () => {
       'a comment in the test config changes',
       [{ path: 'vitest.config.ts', before: VITEST, after: `// why\n${VITEST}` }],
     ],
-    ['the compile target changes', [edit('tsconfig.json', TS, 'es2022', 'es2023')]],
+    [
+      'the compiler also writes source maps',
+      [edit('tsconfig.json', TS, '"target"', '"sourceMap": true, "target"')],
+    ],
     [
       'the compiler gets stricter',
       [edit('tsconfig.json', TS, '"target"', '"noImplicitReturns": true, "target"')],

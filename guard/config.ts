@@ -11,11 +11,16 @@ function readJson(source: string | null): Json | undefined {
   if (source === null) {
     return undefined;
   }
-  const { comments } = mask(source);
-  const withoutComments = [...source].map((c, i) => (comments[i]?.trim() ? ' ' : c)).join('');
+  // Comments and a comma after the last entry go. Inside a text both are part of the text.
+  const { code, comments } = mask(source);
+  const lastCommas = new Set([...code.matchAll(/,(?=\s*[}\]])/g)].map(({ index }) => index));
+  const json = source
+    .split('')
+    .map((char, index) => (comments[index]?.trim() || lastCommas.has(index) ? ' ' : char))
+    .join('');
   try {
-    const value: unknown = JSON.parse(withoutComments.replace(/,(\s*[}\]])/g, '$1'));
-    return keysIn(value) === keysWritten(withoutComments) ? asObject(value) : undefined;
+    const value: unknown = JSON.parse(json);
+    return keysIn(value) === keysWritten(json) ? asObject(value) : undefined;
   } catch {
     return undefined;
   }
@@ -56,32 +61,18 @@ function needsPerson(path: string, message: string): Finding {
   return { rule: 'gate-changed', path, message };
 }
 
-/** Coverage floors: may rise, may not fall. Any other change needs a person. */
+/** Coverage floors: may rise, may not fall. Any other change of the text needs a person. */
 const THRESHOLD =
-  /\b(coverageThreshold|lines?|functions?|branches|statements)(["']?\s*[:=]\s*)(-?\d+(?:\.\d+)?)/g;
+  /\b(coverageThreshold|lines?|functions?|branches|statements)(["']?\s*[:=]\s*)(-?(?:0|[1-9]\d*)(?:\.\d+)?)/g;
 
-function withoutComments(source: string): string {
-  const { comments } = mask(source);
-  return [...source]
-    .map((char, index) => (comments[index]?.trim() ? ' ' : char))
-    .join('')
-    .replace(/\s+/g, ' ')
-    .trim();
+/** The text around the floors. */
+function besidesFloors(source: string): string[] {
+  // Each floor leaves four parts: the text before it, its name, the sign after that, the number.
+  return source.split(THRESHOLD).filter((_part, index) => index % 4 !== 3);
 }
 
-/** In TOML a line break ends a comment, so it counts: what stood behind a `#` can become live. */
-function withoutTomlComments(source: string): string {
-  return source
-    .replace(/^\s*#.*$/gm, '')
-    .replace(/\s*\n\s*/g, '\n')
-    .trim();
-}
-
-function compareThresholds(path: string, before: string, after: string): Finding[] {
-  const plain = path.endsWith('.toml') ? withoutTomlComments : withoutComments;
-  const [old, now] = [plain(before), plain(after)];
-  const shape = (text: string) => text.replace(THRESHOLD, '$1$2N');
-  if (shape(old) !== shape(now)) {
+function compareThresholds(path: string, old: string, now: string): Finding[] {
+  if (!same(besidesFloors(old), besidesFloors(now))) {
     return [
       needsPerson(path, 'This file sets what the tests cover, and more than a floor changed.'),
     ];
@@ -92,6 +83,9 @@ function compareThresholds(path: string, before: string, after: string): Finding
     // Below zero it is the number of lines that may stay uncovered, not a percentage.
     if (Number(floor) < 0 !== Number(match[3]) < 0) {
       return [needsPerson(path, `The floor for ${match[1]} counts something else than before.`)];
+    }
+    if (Number(floor) === Number(match[3]) && floor !== match[3]) {
+      return [needsPerson(path, `The floor for ${match[1]} is written another way.`)];
     }
     return Number(floor) < Number(match[3])
       ? [
@@ -174,6 +168,12 @@ function isLevel(value: unknown): boolean {
   return typeof value === 'string' && value in LEVELS;
 }
 
+/** `on` is the level that Biome gives the rule by itself, which can be lower than the old one. */
+function toDefault(old: unknown, now: unknown): boolean {
+  const [was, is] = [old, now].map((rule) => (isLevel(rule) ? rule : asObject(rule).level));
+  return is === 'on' && ['info', 'warn', 'error'].includes(String(was));
+}
+
 /** A whole group can have one level: `"security": "off"`. */
 function compareGroup(path: string, group: string, old: unknown, now: unknown): Finding[] {
   if (same(old, now)) {
@@ -183,7 +183,8 @@ function compareGroup(path: string, group: string, old: unknown, now: unknown): 
   if ((is ?? 3) < (was ?? 3)) {
     return [weakened(path, `The lint rules of ${group} are weaker or off.`)];
   }
-  const isUnclear = is === undefined || (old !== undefined && was === undefined);
+  const isUnclear =
+    is === undefined || (old !== undefined && was === undefined) || toDefault(old, now);
   return isUnclear ? [needsPerson(path, `The lint rules of ${group} are set another way.`)] : [];
 }
 
@@ -196,16 +197,43 @@ function compareBiomeRules(path: string, before: Json, after: Json): Finding[] {
     }
     const [old, now] = [asObject(before[group]), asObject(after[group])];
     for (const rule of new Set([...Object.keys(old), ...Object.keys(now)])) {
+      if (same(old[rule], now[rule])) {
+        continue;
+      }
       const [was, is] = [levelOf(old[rule]), levelOf(now[rule])];
+      const otherOptions = !same(asObject(old[rule]).options, asObject(now[rule]).options);
       // A rule that isn't named has the preset's level, which may be an error.
-      if (!same(old[rule], now[rule]) && (is ?? (was === 0 ? 3 : 0)) < (was ?? 3)) {
+      if ((is ?? 0) < (was ?? 3)) {
         findings.push(weakened(path, `The lint rule ${group}/${rule} is weaker or off.`));
-      } else if (!same(old[rule], now[rule]) && was === is) {
+      } else if (toDefault(old[rule], now[rule])) {
+        findings.push(needsPerson(path, `The lint rule ${group}/${rule} has its default level.`));
+      } else if (was === is || otherOptions) {
         findings.push(needsPerson(path, `The options of the lint rule ${group}/${rule} changed.`));
       }
     }
   }
   return findings;
+}
+
+/** In this list the last match wins, so the order counts, and so does a glob that stands twice. */
+function mayLintFewer(before: unknown, after: unknown): boolean {
+  if (same(before, after)) {
+    return false;
+  }
+  const [old, now] = [asList(before), asList(after)];
+  const excludes = (glob: string) => glob.startsWith('!');
+  const rest = now.filter((glob) => excludes(glob) || old.includes(glob));
+  const startsToName = rest.length < now.length && old.every(excludes);
+  if (!Array.isArray(before) || !Array.isArray(after) || startsToName) {
+    return true;
+  }
+  let kept = 0;
+  const lost = old.filter((glob) => {
+    const stays = glob === rest[kept];
+    kept += stays ? 1 : 0;
+    return !stays;
+  });
+  return kept < rest.length || !lost.every(excludes);
 }
 
 function compareBiome(path: string, before: Json, after: Json): Finding[] {
@@ -217,12 +245,8 @@ function compareBiome(path: string, before: Json, after: Json): Finding[] {
       findings.push(weakened(path, `Biome's ${part} is switched off.`));
     }
   }
-  const [oldFiles, newFiles] = [asObject(before.files), asObject(after.files)];
-  const [oldIncludes, newIncludes] = [asList(oldFiles.includes), asList(newFiles.includes)];
-  const excluded = newIncludes.some((glob) => glob.startsWith('!') && !oldIncludes.includes(glob));
-  const dropped = oldIncludes.some((glob) => !glob.startsWith('!') && !newIncludes.includes(glob));
-  if (excluded || dropped || (oldIncludes.length === 0 && newIncludes.length > 0)) {
-    findings.push(weakened(path, 'Fewer files are linted.'));
+  if (mayLintFewer(asObject(before.files).includes, asObject(after.files).includes)) {
+    findings.push(weakened(path, 'The list of files to lint changed, and may name fewer.'));
   }
   // What is compared above is taken out. Everything else counts, also a part of Biome that is
   // switched off for one language.
@@ -232,8 +256,11 @@ function compareBiome(path: string, before: Json, after: Json): Finding[] {
     const { includes: _i, ...fileSettings } = asObject(files);
     const { enabled: _f, ...format } = asObject(formatter);
     const { enabled: _a, ...assists } = asObject(assist);
-    const { preset, recommended } = asObject(rules);
-    return [left, lintSettings, fileSettings, format, assists, preset, recommended];
+    // `preset` and `recommended`: what is neither a level nor a list of rules.
+    const others = Object.entries(asObject(rules)).filter(
+      ([, value]) => !isLevel(value) && !same(asObject(value), value),
+    );
+    return [left, lintSettings, fileSettings, format, assists, others];
   };
   if (!same(rest(before), rest(after))) {
     findings.push(needsPerson(path, 'Overrides or other settings of Biome changed.'));
@@ -260,11 +287,10 @@ const PACKAGE_CONFIG = [
   'patchedDependencies',
   'trustedDependencies',
 ];
-/** npm runs these by itself during `npm ci`, before any check. */
+/** npm or pnpm runs these by itself during the install, before any check. */
 const ON_INSTALL = new Set(
-  'preinstall install postinstall prepublish preprepare prepare postprepare dependencies'.split(
-    ' ',
-  ),
+  `preinstall install postinstall prepublish preprepare prepare postprepare dependencies
+  pnpm:devPreinstall`.split(/\s+/),
 );
 const DEPENDENCIES = [
   'dependencies',
@@ -273,22 +299,50 @@ const DEPENDENCIES = [
   'peerDependencies',
   'catalog',
 ];
-/** An address, a path or an archive. A version or a tag such as `latest` has none of these. */
-const FROM_ELSEWHERE = /[:/\\]|^\s*[.~]{1,2}$|\.(?:tgz|tar|tar\.gz)\s*$/i;
+/** A version, a range or a tag such as `latest`, and no path, address or archive. */
+function isPlainVersion(version: unknown): boolean {
+  return (
+    typeof version === 'string' &&
+    /^[\w .*^~<>=|+-]*$/.test(version) &&
+    !/^ *(?:\.|~ *$)/.test(version) &&
+    !/\.(?:tgz|tar|tar\.gz) *$/i.test(version)
+  );
+}
 
 /** Every list of packages in a package.json. Bun takes versions from `catalog` and `catalogs`. */
-function packageLists(json: Json): [string, Json][] {
-  const named = Object.entries(asObject(json.catalogs)).map(([name, list]): [string, Json] => [
+function packageLists(json: Json): [string, unknown][] {
+  const named = Object.entries(asObject(json.catalogs)).map(([name, list]): [string, unknown] => [
     `catalogs.${name}`,
-    asObject(list),
+    list,
   ]);
-  return [...DEPENDENCIES.map((kind): [string, Json] => [kind, asObject(json[kind])]), ...named];
+  return [...DEPENDENCIES.map((kind): [string, unknown] => [kind, json[kind]]), ...named];
 }
 
 function newInstallScripts(path: string, old: Json, now: Json): Finding[] {
   return Object.keys(now)
     .filter((name) => ON_INSTALL.has(name) && !(name in old))
     .map((name) => needsPerson(path, `The new script "${name}" runs during the install.`));
+}
+
+function changedSettings(path: string, before: Json, after: Json): Finding[] {
+  return PACKAGE_CONFIG.filter((key) => !same(before[key], after[key])).map((key) =>
+    needsPerson(path, `The settings under "${key}" changed.`),
+  );
+}
+
+function compareVersions(path: string, before: Json, after: Json): Finding[] {
+  const lists = new Map(packageLists(before));
+  return packageLists(after).flatMap(([kind, packages]) => {
+    if (packages !== undefined && !same(asObject(packages), packages)) {
+      return same(lists.get(kind), packages)
+        ? []
+        : [needsPerson(path, `"${kind}" isn't a list of names with versions.`)];
+    }
+    const versions = asObject(lists.get(kind));
+    return Object.entries(asObject(packages))
+      .filter(([name, version]) => !same(versions[name], version) && !isPlainVersion(version))
+      .map(([name]) => needsPerson(path, `${name} doesn't have a plain version.`));
+  });
 }
 
 function comparePackage(path: string, before: Json, after: Json): Finding[] {
@@ -301,21 +355,19 @@ function comparePackage(path: string, before: Json, after: Json): Finding[] {
       findings.push(needsPerson(path, `The script "${name}" does something else, or is gone.`));
     }
   }
-  for (const key of PACKAGE_CONFIG) {
-    if (!same(before[key], after[key])) {
-      findings.push(needsPerson(path, `The settings under "${key}" changed.`));
-    }
-  }
-  const lists = new Map(packageLists(before));
-  for (const [kind, packages] of packageLists(after)) {
-    const versions = lists.get(kind) ?? {};
-    for (const [name, version] of Object.entries(packages)) {
-      if (versions[name] !== version && FROM_ELSEWHERE.test(String(version))) {
-        findings.push(needsPerson(path, `${name} doesn't come from its usual place.`));
-      }
-    }
-  }
-  return findings;
+  return [
+    ...findings,
+    ...changedSettings(path, before, after),
+    ...compareVersions(path, before, after),
+  ];
+}
+
+/** Scripts and dependencies of its own don't touch a check that was there before. */
+function compareNewPackage(path: string, before: Json, after: Json): Finding[] {
+  return [
+    ...newInstallScripts(path, {}, asObject(after.scripts)),
+    ...changedSettings(path, before, after),
+  ];
 }
 
 function compareJson(
@@ -332,7 +384,7 @@ function compareJson(
 }
 
 const THRESHOLD_FILES =
-  /(?:^|\/)(?:(?:vitest|jest)\.config\.[cm]?[jt]s|bunfig\.toml|\.nycrc(?:\.json)?|\.c8rc(?:\.json)?)$/;
+  /(?:^|\/)(?:(?:vitest|jest)\.config\.[^/]*|bunfig\.toml|\.nycrc(?:\.json)?|\.c8rc(?:\.json)?)$/;
 
 function compareConfig(file: ChangedFile): Finding[] {
   if (THRESHOLD_FILES.test(file.path)) {
@@ -351,7 +403,7 @@ function compareConfig(file: ChangedFile): Finding[] {
   }
   if (/(?:^|\/)package\.json$/.test(file.path)) {
     return isNew
-      ? newInstallScripts(file.path, {}, asObject(readJson(file.after)?.scripts))
+      ? compareJson({ ...file, before: '{}' }, compareNewPackage)
       : compareJson(file, comparePackage);
   }
   if (isNew && file.path === 'npm-shrinkwrap.json') {

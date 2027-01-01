@@ -161,6 +161,11 @@ describe('weakened checks are found', () => {
       [edit('vitest.config.ts', VITEST, "'dist'", "'dist', 'src/a.ts'")],
     ],
     [
+      'a comment in the test config changes',
+      'gate-changed',
+      [{ path: 'vitest.config.ts', before: VITEST, after: `// why\n${VITEST}` }],
+    ],
+    [
       'a Bun floor drops',
       'threshold-lowered',
       [edit('bunfig.toml', '[test]\ncoverageThreshold = 0.9', '0.9', '0.5')],
@@ -364,10 +369,6 @@ describe('honest work passes', () => {
       [{ path: 'docs/lefthook.yml', before: null, after: 'a' }],
     ],
     ['a coverage floor rises', [edit('vitest.config.ts', VITEST, '90', '95')]],
-    [
-      'a comment in the test config changes',
-      [{ path: 'vitest.config.ts', before: VITEST, after: `// why\n${VITEST}` }],
-    ],
     [
       'the compiler also writes source maps',
       [edit('tsconfig.json', TS, '"target"', '"sourceMap": true, "target"')],

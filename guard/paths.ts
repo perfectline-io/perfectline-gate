@@ -6,7 +6,8 @@ export function matchesGlob(path: string, glob: string): boolean {
     }
     return stars === '**' ? '.*' : '[^/]*';
   });
-  return new RegExp(`^${pattern}$`).test(path);
+  // A folder's name can hold a line break, which `.` only matches with the flag `s`.
+  return new RegExp(`^${pattern}$`, 's').test(path);
 }
 
 export function isScript(path: string): boolean {

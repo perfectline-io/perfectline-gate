@@ -6,7 +6,9 @@ import { compare } from './compare.ts';
 import { parseSettings } from './settings.ts';
 import type { ChangedFile } from './types.ts';
 
-const config = parseSettings(readFileSync('guard.config.json', 'utf8'));
+// Without the list of this repo: a copy of the guard may protect more files.
+const settings = JSON.parse(readFileSync('guard.config.json', 'utf8'));
+const config = parseSettings(JSON.stringify({ ...settings, protected: [] }));
 const rulesOf = (...files: ChangedFile[]) => compare(files, config).map(({ rule }) => rule);
 
 describe('skipped tests in a new file', () => {

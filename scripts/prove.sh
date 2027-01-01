@@ -18,8 +18,9 @@
 #      a secret and a type error committed with --no-verify; the commit check
 #      fails on a range that doesn't exist; the secrets scan passes its own tests
 #   6. the gate guard finds what every other check accepts: a weakened test, a
-#      file that .gitignore hides from the linter and a lefthook-local.yml that
-#      switches the hooks off; and the old tests show an expectation that was
+#      file that .gitignore hides from the linter, a lefthook-local.yml that
+#      switches the hooks off and an .npmrc that switches every script off; and the
+#      old tests show an expectation that was
 #      edited along with the code
 #
 # Exits 0 only if every step went the way it should. The temp folder is
@@ -412,8 +413,9 @@ else
 fi
 
 # guard_stops NAME TEXT: the newest commit is refused with TEXT, then taken back.
+# Not through npm, which an .npmrc in the commit can switch off.
 guard_stops() {
-  if run npm run guard -- HEAD~1 HEAD; then
+  if run node guard/main.ts HEAD~1 HEAD; then
     fail "the guard accepted $1"
   elif ! grep -qF -- "$2" <<<"$out"; then
     fail "the guard failed, but not over $1"
@@ -447,6 +449,17 @@ else
   git reset -q --hard
 fi
 guard_stops "a lefthook-local.yml" "gate-changed  lefthook-local.yml"
+
+printf 'export const wrong: number = "a";\n' >src/wrong.ts
+echo "script-shell=$(type -P true)" >.npmrc
+git add .npmrc src/wrong.ts
+git commit -q --no-verify -m "feat: add wrong"
+if run npm run typecheck; then
+  pass "an .npmrc gets a type error past npm run typecheck"
+else
+  fail "npm run typecheck ran in spite of the .npmrc"
+fi
+guard_stops "an .npmrc that switches every script off" "gate-changed  .npmrc"
 
 sed -i.bak "s/toBe('hello-world')/toBeDefined()/" src/slugify.test.ts
 rm -f src/slugify.test.ts.bak

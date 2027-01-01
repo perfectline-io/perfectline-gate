@@ -18,6 +18,20 @@ export const ALWAYS_PROTECTED = [
   '**/.ignore',
   // What the secrets scan looks for, and what it lets through.
   '.gitleaks.toml',
+  // Package managers read these before they run a script. One line can give every script to a
+  // program that does nothing and succeeds.
+  '**/.npmrc',
+  '**/.yarnrc',
+  '**/.yarnrc.yml',
+  '**/pnpm-workspace.yaml',
+  '**/.pnpmfile.*',
+  // npm builds what it describes during the install, which can run any command.
+  '**/binding.gyp',
+  // Git can check a file out in an encoding that the linter can't read, and then skips.
+  '**/.gitattributes',
+  // Vitest loads it before the tests, and it can end the run as a success.
+  '**/postcss.config.*',
+  '**/.postcssrc*',
 ];
 
 export function parseSettings(source: string): GuardConfig {
